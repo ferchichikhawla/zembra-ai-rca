@@ -1,0 +1,45 @@
+services:
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports:
+      - "5672:5672"    # AMQP — exposed to host
+      - "15672:15672"  # Dashboard web — exposed to host
+    environment:
+      RABBITMQ_DEFAULT_USER: admin
+      RABBITMQ_DEFAULT_PASS: admin
+
+  classifier-api:
+    build: ./alert-classifier
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./alert-classifier:/app
+    working_dir: /app
+    command: python -m uvicorn api.app:app --host 0.0.0.0 --port 8000
+    depends_on:
+      - rabbitmq
+
+  rabbitmq-worker:
+    build: ./alert-classifier
+    volumes:
+      - ./alert-classifier:/app
+    working_dir: /app
+    command: python worker_db.py
+    depends_on:
+      - rabbitmq
+    environment:
+      RABBITMQ_URL: amqp://admin:admin@rabbitmq:5672
+
+  slack-service:
+    build: ./service-slack
+    ports:
+      - "3000:3000"
+    env_file:
+      - ./service-slack/.env
+    environment:
+      CLASSIFIER_API_URL: http://classifier-api:8000
+      RABBITMQ_URL: amqp://admin:admin@rabbitmq:5672
+    depends_on:
+      - rabbitmq
+      - classifier-api

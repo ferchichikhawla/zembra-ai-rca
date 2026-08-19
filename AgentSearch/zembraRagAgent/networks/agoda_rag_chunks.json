@@ -1,0 +1,223 @@
+{
+  "rag_template": {
+    "version": "1.0",
+    "strategy": "semantic_unit_chunking",
+    "files": [
+      {
+        "file_id": "agoda_review_network",
+        "path": "App/Http/Classes/ReviewNetworks/Agoda.php",
+        "namespace": "App\\Http\\Classes\\ReviewNetworks",
+        "parent_class": "ReviewNetwork",
+        "chunks": [
+          {
+            "chunk_id": "agoda.constants",
+            "type": "constants",
+            "lines": "1-58",
+            "description": "All class-level constants: identity (NAME_SHORT, NAME_PRETTY, API_CLASS, BASE_URI), slug regex with SLUG_LOWERCASE=true, AGODA_PROVIDER_ID=332, RATING_CRITERIA_MAPPING (cleanliness/facilities/location/overall/roomComfort/staffPerformance/valueForMoney) and RATING_SCORE_MAPPING (below_expectation/good/very_good/excellent/exceptional) used in parseRatingBreakdown, and PAGE_MODELS test fixture.",
+            "dependencies": [
+              "AgodaAPI",
+              "ReviewNetwork::SLUG_REGEX"
+            ],
+            "code": "public const string NAME_SHORT = 'agoda';\n\npublic const string NAME_PRETTY = 'Agoda';\n\npublic const string API_CLASS = AgodaAPI::class;\n\nconst string BASE_URI = 'https://www.agoda.com';\n\nprotected const string PATTERN_SLUG = '@^(?:(?:(?:https?://)?(?:[\\w-]+\\.)*agoda(?:\\.[a-z]{2,3}){1,2})?/)?(?:[a-z]{2}-[a-z]{2}/)?(\\w[\\w-]+/\\w+/(?:all/)?(?:[\\w-]+/)?[\\w-]+)(?:\\.html(?:[?#/].*)?)?$@i';\n\nprotected const bool SLUG_LOWERCASE = true;\n\nprotected const int AGODA_PROVIDER_ID = 332;\n\nprivate const array RATING_CRITERIA_MAPPING = [\n\t'cleanliness' => 'Cleanliness',\n\t'facilities' => 'Facilities',\n\t'location' => 'Location',\n\t'overall' => 'Overall',\n\t'roomComfort' => 'Value for money',\n\t'staffPerformance' => 'Service',\n\t'valueForMoney' => 'Value for money'\n];\n\nprivate const array RATING_SCORE_MAPPING = [\n\t'below_expectation' => '<6 Below Expectation',\n\t'good' => '6-7 Good',\n\t'very_good' => '7-8 Very Good',\n\t'excellent' => '8-9 Excellent',\n\t'exceptional' => '9+ Exceptional'\n];\n\npublic const array PAGE_MODELS = [[\n\t'slug' => 'moxy-paris-charles-de-gaulle-airport/reviews/paris-fr',\n\t'expectedProperties' => [\n\t\t'contentImages.hotelImages.0.urls.0.value',\n\t\t'contentReviewScore.combinedReviewScore.cumulative.maxScore',\n\t\t'contentReviewScore.combinedReviewScore.cumulative.reviewCount',\n\t\t'contentReviewScore.combinedReviewScore.cumulative.score',\n\t\t'contentSummary.address.address1',\n\t\t'contentSummary.address.address2',\n\t\t'contentSummary.address.city.name',\n\t\t'contentSummary.address.country.name',\n\t\t'contentSummary.address.postalCode',\n\t\t'contentSummary.address.stateInfo.name',\n\t\t'contentSummary.displayName',\n\t\t'propertyId',\n\t\t'reviewCount',\n\t\t'url'\n\t]\n]];"
+          },
+          {
+            "chunk_id": "agoda.setAttributes",
+            "type": "method",
+            "visibility": "protected",
+            "name": "setAttributes",
+            "lines": "60-85",
+            "description": "Hydrates all ReviewPage model fields from AgodaAPI full-profile payload. Maps url, propertyId as remote_id, displayName as name, first hotelImage as profile_image, global_rating (scaled /10 -> /5 when maxScore=10), native review counts from reviewCount or cumulative.reviewCount, photos array via array_map, address via setAddress(), and calls setCommonAttributes.",
+            "dependencies": [
+              "ReviewNetwork::setSlugAndAlias",
+              "ReviewNetwork::setPhotos",
+              "ReviewNetwork::setCommonAttributes",
+              "agoda.setAddress",
+              "Review::scaleRating"
+            ],
+            "code": "/**\n * @throws InvalidArgumentException\n * @throws InvalidPageException\n */\nprotected function setAttributes(array $payload): void {\n\t$this->setSlugAndAlias($payload['url']);\n\t$this->model->url = $payload['url'];\n\t$this->model->remote_id = $payload['propertyId'];\n\t$this->model->name = $payload['contentSummary']['displayName'];\n\tif (!empty($payload['contentImages']['hotelImages'])) {\n\t\t$this->model->profile_image = addSchemeToUrl($payload['contentImages']['hotelImages'][0]['urls'][0]['value']);\n\t}\n\t$this->model->global_rating = floatval($payload['contentReviewScore']['combinedReviewScore']['cumulative']['score'] ?? null) ?: null;\n\tif (!is_null($this->model->global_rating) && $payload['contentReviewScore']['combinedReviewScore']['cumulative']['maxScore'] === 10) {\n\t\t$this->model->global_rating = Review::scaleRating($this->model->global_rating);\n\t}\n\t$this->model->native_total_reviews_count = $payload['reviewCount'] ?? $payload['contentReviewScore']['combinedReviewScore']['cumulative']['reviewCount'] ?? 0;\n\t$this->model->native_active_reviews_count = $this->model->native_total_reviews_count;\n\n\t$photos = array_map(static fn(array $photo): string => addSchemeToUrl($photo['urls'][0]['value']), $payload['contentImages']['hotelImages']);\n\t$this->setPhotos($photos);\n\n\t$this->setAddress($payload['contentSummary']['address']);\n\t$this->model->setCommonAttributes($payload);\n}"
+          },
+          {
+            "chunk_id": "agoda.setCandidateAttributes",
+            "type": "method",
+            "visibility": "public",
+            "name": "setCandidateAttributes",
+            "lines": "87-112",
+            "description": "Hydrates model from a citySearch candidate payload (listing lookup result). Different payload shape from setAttributes: url is built from BASE_URI + content.informationSummary.propertyLinks.propertyPage; rating/count come from content.reviews.cumulative instead of contentReviewScore. Called during search/matching phase, not during full crawl.",
+            "dependencies": [
+              "ReviewNetwork::setSlugAndAlias",
+              "ReviewNetwork::setPhotos",
+              "ReviewNetwork::setCommonAttributes",
+              "agoda.setAddress",
+              "Review::scaleRating"
+            ],
+            "code": "/**\n * @throws InvalidArgumentException\n * @throws InvalidPageException\n */\npublic function setCandidateAttributes(array $payload): void {\n\t$this->model->url = self::BASE_URI . $payload['content']['informationSummary']['propertyLinks']['propertyPage'];\n\t$this->setSlugAndAlias($this->model->url);\n\t$this->model->remote_id = $payload['propertyId'];\n\t$this->model->name = $payload['content']['informationSummary']['displayName'];\n\tif (!empty($payload['content']['images']['hotelImages'])) {\n\t\t$this->model->profile_image = addSchemeToUrl($payload['content']['images']['hotelImages'][0]['urls'][0]['value']);\n\t}\n\t$this->model->global_rating = floatval($payload['content']['reviews']['cumulative']['score'] ?? null) ?: null;\n\tif (!is_null($this->model->global_rating) && $payload['content']['reviews']['cumulative']['maxScore'] === 10) {\n\t\t$this->model->global_rating = Review::scaleRating($this->model->global_rating);\n\t}\n\t$this->model->native_total_reviews_count = $payload['content']['reviews']['cumulative']['reviewCount'] ?? 0;\n\t$this->model->native_active_reviews_count = $this->model->native_total_reviews_count;\n\n\t$photos = array_map(static fn(array $photo): string => addSchemeToUrl($photo['urls'][0]['value']), $payload['content']['images']['hotelImages']);\n\t$this->setPhotos($photos);\n\n\t$this->setAddress($payload['content']['informationSummary']['address']);\n\t$this->model->setCommonAttributes($payload);\n}"
+          },
+          {
+            "chunk_id": "agoda.setAddress",
+            "type": "method",
+            "visibility": "private",
+            "name": "setAddress",
+            "lines": "114-128",
+            "description": "Maps Agoda address sub-object (address1, address2, city.name, stateInfo.name, postalCode, country.name) to flat model fields. Concatenates address1 + ', ' + address2 when both present; falls back to address2 alone when address1 is empty. Calls formatAddressFromFields() to build the unified address string.",
+            "dependencies": [
+              "ReviewNetwork::formatAddressFromFields"
+            ],
+            "code": "private function setAddress(array $location): void {\n\t$this->model->street_address = $location['address1'];\n\tif (!empty($location['address2'])) {\n\t\tif (empty($location['address1'])) {\n\t\t\t$this->model->street_address = $location['address2'];\n\t\t} else {\n\t\t\t$this->model->street_address .= ', ' . $location['address2'];\n\t\t}\n\t}\n\t$this->model->city = $location['city']['name'];\n\t$this->model->region = $location['stateInfo']['name'] ?? null;\n\t$this->model->postal_code = $location['postalCode'];\n\t$this->model->country = $location['country']['name'];\n\t$this->formatAddressFromFields();\n}"
+          },
+          {
+            "chunk_id": "agoda.validateCrawledData",
+            "type": "method",
+            "visibility": "public static",
+            "name": "validateCrawledData",
+            "lines": "130-144",
+            "description": "Validates raw JSON body from the review crawl endpoint. Throws InvalidDataFormatFromSource for empty body, JSON parse failure, or missing commentList key. Returns null on success (no body transformation needed). Note: Agoda uses JSON (not HTML/XPath like Yell).",
+            "dependencies": [
+              "InvalidDataFormatFromSource"
+            ],
+            "code": "/**\n * @throws InvalidDataFormatFromSource\n */\npublic static function validateCrawledData(string $body, Request $request): ?string {\n\tif (empty($body)) {\n\t\tthrow new InvalidDataFormatFromSource(static::NAME_PRETTY, $body, 'Empty response');\n\t}\n\n\t$payload = json_decode($body, true);\n\tif (is_null($payload) || json_last_error() !== JSON_ERROR_NONE || !array_key_exists('commentList', $payload)) {\n\t\tthrow new InvalidDataFormatFromSource(static::NAME_PRETTY, $body, 'Invalid response for reviews');\n\t}\n\n\treturn null;\n}"
+          },
+          {
+            "chunk_id": "agoda.parseReviews",
+            "type": "method",
+            "visibility": "protected",
+            "name": "parseReviews",
+            "lines": "146-151",
+            "description": "Decodes raw JSON payload and filters commentList.comments to only Agoda-provider reviews (providerId === 332). Returns a flat array of raw review associative arrays. Uses array_filter so keys may not be sequential.",
+            "dependencies": [
+              "agoda.constants"
+            ],
+            "code": "protected function parseReviews(string $payload, Request $request): array {\n\t$payload = json_decode($payload, true);\n\n\treturn array_filter($payload['commentList']['comments'] ?? [], static fn(array $review): bool => $review['providerId'] === self::AGODA_PROVIDER_ID);\n}"
+          },
+          {
+            "chunk_id": "agoda.parseReview",
+            "type": "method",
+            "visibility": "protected",
+            "name": "parseReview",
+            "lines": "153-180",
+            "description": "Transforms one raw Agoda review (associative array from commentList.comments) into a Review object. Key behaviours: (1) bilingual content — uses originalTitle+originalComment as text and reviewTitle+reviewComments as translation when original is non-empty; (2) language detected from translateSource first 2 chars; (3) rating scaled /10 -> /5 via Review::scaleRating; (4) author mapped from reviewerInfo.displayMemberName + countryName; (5) optional business reply from responseText+responseDate.",
+            "dependencies": [
+              "ReviewNetwork::instantiateNewReview",
+              "ReviewNetwork::setReviewAuthor",
+              "ReviewNetwork::getDefaultReplyAuthorId",
+              "Review::scaleRating"
+            ],
+            "code": "protected function parseReview(XPath|array $rawReview, Request $request): Review {\n\t$review = $this->instantiateNewReview($rawReview, $request);\n\t$review->rating = Review::scaleRating($rawReview['rating']);\n\t$review->language = substr($rawReview['translateSource'], 0, 2);\n\t$original = deepTrim($rawReview['originalTitle'] . PHP_EOL . $rawReview['originalComment']);\n\t$translated = deepTrim($rawReview['reviewTitle'] . PHP_EOL . $rawReview['reviewComments']);\n\tif (!empty($original)) {\n\t\t$review->text = $original;\n\t\t$review->translation = $translated;\n\t} else {\n\t\t$review->text = $translated;\n\t}\n\n\t$this->setReviewAuthor($review, $review->remote_id, $rawReview['reviewerInfo']['displayMemberName'], ['location' => $rawReview['reviewerInfo']['countryName']]);\n\tif (!empty($rawReview['responseText'])) {\n\t\t$review->fetchedReplies = [[\n\t\t\t'remote_id' => $review->remote_id,\n\t\t\t'text' => $rawReview['responseText'],\n\t\t\t'timestamp' => date(DATETIME_FORMAT, strtotime($rawReview['responseDate'])),\n\t\t\t'author_id' => $this->getDefaultReplyAuthorId()\n\t\t]];\n\t}\n\t$review->raw_data = $rawReview;\n\n\treturn $review;\n}"
+          },
+          {
+            "chunk_id": "agoda.getReviewIdFromRaw",
+            "type": "method",
+            "visibility": "protected",
+            "name": "getReviewIdFromRaw",
+            "lines": "182-184",
+            "description": "Returns the unique review identifier from the raw associative array. Uses the hotelReviewId field (integer cast to string by PHP).",
+            "dependencies": [],
+            "code": "protected function getReviewIdFromRaw(XPath|array $rawReview, Request $request): string {\n\treturn $rawReview['hotelReviewId'];\n}"
+          },
+          {
+            "chunk_id": "agoda.getReviewTimestampFromRaw",
+            "type": "method",
+            "visibility": "protected",
+            "name": "getReviewTimestampFromRaw",
+            "lines": "186-190",
+            "description": "Parses ISO 8601 datetime string from reviewDate field into Unix timestamp via strtotime. Timezone offset is included in the value. Format example: 2015-05-13T16:00:00+07:00.",
+            "dependencies": [],
+            "code": "protected function getReviewTimestampFromRaw(XPath|array $rawReview, Request $request): int {\n\t// Format or example: 2015-05-13T16:00:00+07:00\n\treturn strtotime($rawReview['reviewDate']);\n}"
+          },
+          {
+            "chunk_id": "agoda.updateModelIfApplicable",
+            "type": "method",
+            "visibility": "protected",
+            "name": "updateModelIfApplicable",
+            "lines": "192-202",
+            "description": "Called after each paginated review fetch to keep the ReviewPage model in sync. Extracts reviewCount via getTotalReviewCount() and score via getScore() from the same JSON payload. No-ops if reviewCount is null (provider entry not found). Delegates update to applyUpdatedNativeTotalCountAndGlobalRating().",
+            "dependencies": [
+              "agoda.getTotalReviewCount",
+              "agoda.getScore",
+              "ReviewNetwork::applyUpdatedNativeTotalCountAndGlobalRating"
+            ],
+            "code": "protected function updateModelIfApplicable(string $payload, Request $request): void {\n\t$parsedPayload = json_decode($payload, true);\n\t$reviewCount = self::getTotalReviewCount($parsedPayload);\n\tif (is_null($reviewCount)) {\n\t\treturn;\n\t}\n\n\t$reviewScore = self::getScore($parsedPayload);\n\t$this->applyUpdatedNativeTotalCountAndGlobalRating($reviewCount, $reviewScore);\n}"
+          },
+          {
+            "chunk_id": "agoda.getTotalReviewCount",
+            "type": "method",
+            "visibility": "protected static",
+            "name": "getTotalReviewCount",
+            "lines": "204-213",
+            "description": "Iterates commentList.providerList to find the entry with id === AGODA_PROVIDER_ID (332) and returns its totalIndex as int. Returns null if provider not found. Reused in AgodaAPI::getBySlug to populate reviewCount field before setAttributes is called.",
+            "dependencies": [
+              "agoda.constants"
+            ],
+            "code": "protected static function getTotalReviewCount(array $reviewCountPayload): ?int {\n\tforeach ($reviewCountPayload['commentList']['providerList'] ?? [] as $provider) {\n\t\tif ($provider['id'] === self::AGODA_PROVIDER_ID) {\n\t\t\treturn $provider['totalIndex'];\n\t\t}\n\t}\n\n\treturn null;\n}"
+          },
+          {
+            "chunk_id": "agoda.getScore",
+            "type": "method",
+            "visibility": "private static",
+            "name": "getScore",
+            "lines": "215-228",
+            "description": "Reads the global score for providerId=332, demographic name='All guests' from score.demographics array. Auto-scales /10 -> /5 via Review::scaleRating when maxScore is 10. Returns null if the matching demographic entry is absent.",
+            "dependencies": [
+              "Review::scaleRating",
+              "agoda.constants"
+            ],
+            "code": "private static function getScore(array $reviewCountPayload): ?float {\n\tforeach ($reviewCountPayload['score']['demographics'] ?? [] as $demographic) {\n\t\tif ($demographic['providerId'] === self::AGODA_PROVIDER_ID && $demographic['name'] === 'All guests') {\n\t\t\tif (intval($demographic['maxScore'] ?? null) === 10) {\n\t\t\t\t$demographic['score'] = Review::scaleRating($demographic['score']);\n\t\t\t}\n\n\t\t\treturn $demographic['score'];\n\t\t}\n\t}\n\n\treturn null;\n}"
+          },
+          {
+            "chunk_id": "agoda.parseRatingBreakdown",
+            "type": "method",
+            "visibility": "public",
+            "name": "parseRatingBreakdown",
+            "lines": "230-246",
+            "description": "Assembles the full rating breakdown payload for the API response. Finds providerReviewScore entry for AGODA_PROVIDER_ID (332) then reads demographics.allGuest. Returns dict with overall (raw cumulative score), perCriteria (from getRatingCategoryBreakdown on grades), and ratingDistribution (from getRatingScoreBreakdown on scoreDistribution).",
+            "dependencies": [
+              "agoda.getRatingCategoryBreakdown",
+              "agoda.getRatingScoreBreakdown",
+              "agoda.constants"
+            ],
+            "code": "public function parseRatingBreakdown(): array {\n\t$providerReviewScore = [];\n\tforeach ($this->model->raw_data['contentReviewScore']['providerReviewScore'] ?? [] as $providerReviewScore) {\n\t\tif ($providerReviewScore['providerId'] === self::AGODA_PROVIDER_ID) {\n\t\t\tbreak;\n\t\t}\n\t}\n\n\t$providerReviewScore = $providerReviewScore['demographics']['allGuest'] ?? [];\n\n\treturn [\n\t\t'overall' => $this->model->raw_data['contentReviewScore']['combinedReviewScore']['cumulative']['score'] ?? null,\n\t\t'perCriteria' => $this->getRatingCategoryBreakdown($providerReviewScore['grades'] ?? []),\n\t\t'ratingDistribution' => $this->getRatingScoreBreakdown($providerReviewScore['scoreDistribution'] ?? [])\n\t];\n}"
+          },
+          {
+            "chunk_id": "agoda.getRatingCategoryBreakdown",
+            "type": "method",
+            "visibility": "private",
+            "name": "getRatingCategoryBreakdown",
+            "lines": "248-272",
+            "description": "Maps grades array (each item has 'id' and 'score') to human-readable criteria labels via RATING_CRITERIA_MAPPING. For any unknown id, sends a Slack warning to CHANNEL_ADMIN with the property name, slug, and the new unrecognised criteria key — allowing the dev team to extend the mapping.",
+            "dependencies": [
+              "agoda.constants",
+              "SlackNotification",
+              "SlackMessage",
+              "SlackAttachment"
+            ],
+            "code": "private function getRatingCategoryBreakdown(array $grades): array {\n\t$ratingBreakdown = [];\n\tforeach ($grades as ['id' => $criteria, 'score' => $rating]) {\n\t\tif (array_key_exists($criteria, self::RATING_CRITERIA_MAPPING)) {\n\t\t\t$ratingBreakdown[] = [\n\t\t\t\t'criteria' => self::RATING_CRITERIA_MAPPING[$criteria],\n\t\t\t\t'rating' => $rating\n\t\t\t];\n\t\t} else {\n\t\t\t$slackMessage = new SlackMessage;\n\t\t\t$slackMessage->warning();\n\t\t\t$slackMessage->attachment(function(SlackAttachment $slackAttachment) use ($criteria): void {\n\t\t\t\t$slackAttachment->title('Unknown Agoda Rating Criteria', $this->model->url);\n\t\t\t\t$slackAttachment->content('We need to add an entry in `self::RATING_CRITERIA_MAPPING` to support this new criteria.');\n\t\t\t\t$slackAttachment->fields([\n\t\t\t\t\t'Name' => $this->model->name,\n\t\t\t\t\t'Slug' => $this->model->slug,\n\t\t\t\t\t'New Index' => $criteria\n\t\t\t\t]);\n\t\t\t});\n\t\t\tSlackNotification::sendToWorkspace(SlackNotification::CHANNEL_ADMIN, $slackMessage);\n\t\t}\n\t}\n\n\treturn $ratingBreakdown;\n}"
+          },
+          {
+            "chunk_id": "agoda.getRatingScoreBreakdown",
+            "type": "method",
+            "visibility": "private",
+            "name": "getRatingScoreBreakdown",
+            "lines": "274-298",
+            "description": "Maps scoreDistribution array (each item has 'id' and 'reviewCount') to human-readable rating band labels via RATING_SCORE_MAPPING. Same Slack warning pattern as getRatingCategoryBreakdown for unknown score ids.",
+            "dependencies": [
+              "agoda.constants",
+              "SlackNotification",
+              "SlackMessage",
+              "SlackAttachment"
+            ],
+            "code": "private function getRatingScoreBreakdown(array $scores): array {\n\t$ratingBreakdown = [];\n\tforeach ($scores as ['id' => $rating, 'reviewCount' => $count]) {\n\t\tif (array_key_exists($rating, self::RATING_SCORE_MAPPING)) {\n\t\t\t$ratingBreakdown[] = [\n\t\t\t\t'rating' => self::RATING_SCORE_MAPPING[$rating],\n\t\t\t\t'count' => $count\n\t\t\t];\n\t\t} else {\n\t\t\t$slackMessage = new SlackMessage;\n\t\t\t$slackMessage->warning();\n\t\t\t$slackMessage->attachment(function(SlackAttachment $slackAttachment) use ($rating): void {\n\t\t\t\t$slackAttachment->title('Unknown Agoda Rating Score', $this->model->url);\n\t\t\t\t$slackAttachment->content('We need to add an entry in `self::RATING_SCORE_MAPPING` to support this new score.');\n\t\t\t\t$slackAttachment->fields([\n\t\t\t\t\t'Name' => $this->model->name,\n\t\t\t\t\t'Slug' => $this->model->slug,\n\t\t\t\t\t'New Index' => $rating\n\t\t\t\t]);\n\t\t\t});\n\t\t\tSlackNotification::sendToWorkspace(SlackNotification::CHANNEL_ADMIN, $slackMessage);\n\t\t}\n\t}\n\n\treturn $ratingBreakdown;\n}"
+          },
+          {
+            "chunk_id": "agoda.getCoordinatesFromModel",
+            "type": "method",
+            "visibility": "protected",
+            "name": "getCoordinatesFromModel",
+            "lines": "300-302",
+            "description": "Returns the geoInfo sub-array (containing latitude and longitude) from raw_data.content.informationSummary.geoInfo, or null if absent. Called by parent ReviewNetwork to populate geo coordinates on the model. Note: only available after setCandidateAttributes, not after setAttributes (full crawl payload lacks geoInfo).",
+            "dependencies": [],
+            "code": "protected function getCoordinatesFromModel(): ?array {\n\treturn $this->model->raw_data['content']['informationSummary']['geoInfo'] ?? null;\n}"
+          }
+        ]
+      }
+    ]
+  }
+}

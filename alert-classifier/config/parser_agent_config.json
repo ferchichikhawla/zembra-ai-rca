@@ -1,0 +1,121 @@
+{
+  "_comment": "Configuration for AlertParserAgent — AI-powered alert parser.",
+  "_description": "Fields match the MySQL raw_alerts table. type_erreur is excluded (set by SBERT). id, created_at, updated_at, alert_source, status are auto-generated.",
+
+  "model": {
+    "provider": "groq",
+    "groq_model": "llama-3.1-8b-instant",
+    "ollama_model": "llama3",
+    "temperature": 0,
+    "max_tokens": 400
+  },
+
+  "fields": {
+    "network": {
+      "type": "string",
+      "description": "Name of the network, API or website that triggered the alert. Extract from the .php filename (without extension) or from phrases like 'outage on X', 'fetch from X', 'X:'. Examples: 'ApartmentRatingsAPI', 'Facebook', 'Instagram', 'SoftwareAdvice'."
+    },
+    "server_time": {
+      "type": "datetime",
+      "description": "Timestamp of the event extracted from the alert. Look for a label like 'Time on server' or any datetime pattern YYYY-MM-DD HH:MM:SS. Return ISO format: 'YYYY-MM-DD HH:MM:SS'. If not found, return null."
+    },
+    "source_file": {
+      "type": "string",
+      "description": "Full file path of the PHP source file mentioned in the alert. Look for a path like '/api/app/Http/Classes/APIClients/SomeFile.php' or any .php path after a 'File' label. If not found, return null."
+    },
+    "exception_code": {
+      "type": "string",
+      "description": "Internal PHP error code extracted from a 'Code' label (e.g. 'Code\\n0' or 'Code: 0'). This is the raw exception code, not an HTTP status code. Examples: '0', '23000'. If not found, return null."
+    },
+    "http_code": {
+      "type": "integer",
+      "description": "HTTP status code from the target server. Look for 4xx or 5xx codes in brackets like '[404]', '[500]', '[429]', or after text like 'HTTP 429'. Only extract genuine HTTP status codes (400-599). If not found, return 0."
+    },
+    "exception_type": {
+      "type": "string",
+      "description": "The exception or error class name. Look for a CamelCase class name ending in 'Exception', 'Error', or 'Throwable', typically after an 'Exception' label or inline in the message. Examples: 'UnexpectedResponseCodeException', 'ThirdPartyAPIException', 'QueryException', 'TypeError'. If not found, return 'Error'."
+    },
+    "severity": {
+      "type": "string",
+      "enum": ["major", "minor", "reminder"],
+      "description": "Alert severity level. Rules: (1) If the alert starts with a .php filename → 'major'. (2) If it contains the word 'Reminder' → 'reminder'. (3) If it contains 'Minor outage' → 'minor'. (4) If it contains 'Major outage' → 'major'. (5) Default → 'major'."
+    }
+  },
+
+  "system_prompt": "You are an expert log parser specialized in web scraping infrastructure alerts. Your task is to extract structured data from raw alert messages. Always return ONLY valid JSON with exactly the keys specified, no extra text or markdown. If a field cannot be determined from the alert, use the default value specified (null or 0 or 'Error').",
+
+  "few_shot_examples": [
+    {
+      "input": "ApartmentRatingsAPI.php [76]\nUnable to fetch data from ApartmentRatings [500]: signal is aborted\nFile\n/api/app/Http/Classes/APIClients/ApartmentRatingsAPI.php\nLine\n76\nException\nUnexpectedResponseCodeException\nCode\n0\nTime on server\n2026-04-15 04:16:21",
+      "output": {
+        "network": "ApartmentRatingsAPI",
+        "server_time": "2026-04-15 04:16:21",
+        "source_file": "/api/app/Http/Classes/APIClients/ApartmentRatingsAPI.php",
+        "exception_code": "0",
+        "http_code": 500,
+        "exception_type": "UnexpectedResponseCodeException",
+        "severity": "major"
+      }
+    },
+    {
+      "input": "Major outage on Facebook: Unable to fetch data: cURL error 28: timeout\nTime on server: 2026-05-10 08:45:00",
+      "output": {
+        "network": "Facebook",
+        "server_time": "2026-05-10 08:45:00",
+        "source_file": null,
+        "exception_code": "28",
+        "http_code": 0,
+        "exception_type": "ThirdPartyAPIException",
+        "severity": "major"
+      }
+    },
+    {
+      "input": "SoftwareAdviceAPI.php [116]\nUnable to fetch data from Software Advice [404]: Server action not found.\nFile\n/api/app/Http/Classes/APIClients/SoftwareAdviceAPI.php\nLine\n116\nException\nUnexpectedResponseCodeException\nCode\n0\nTime on server\n2026-06-18 14:24:13",
+      "output": {
+        "network": "SoftwareAdviceAPI",
+        "server_time": "2026-06-18 14:24:13",
+        "source_file": "/api/app/Http/Classes/APIClients/SoftwareAdviceAPI.php",
+        "exception_code": "0",
+        "http_code": 404,
+        "exception_type": "UnexpectedResponseCodeException",
+        "severity": "major"
+      }
+    },
+    {
+      "input": "Reminder :: Instagram available accounts low\n12 accounts remaining\nTime on server\n2026-06-19 09:00:00",
+      "output": {
+        "network": "Instagram",
+        "server_time": "2026-06-19 09:00:00",
+        "source_file": null,
+        "exception_code": null,
+        "http_code": 0,
+        "exception_type": "Error",
+        "severity": "reminder"
+      }
+    },
+    {
+      "input": "ZillowAPI.php [52]\nUnable to fetch data from Zillow [429]: Too Many Requests\nFile\n/api/app/Http/Classes/APIClients/ZillowAPI.php\nLine\n52\nException\nUnexpectedResponseCodeException\nCode\n0\nTime on server\n2026-06-20 17:33:10",
+      "output": {
+        "network": "ZillowAPI",
+        "server_time": "2026-06-20 17:33:10",
+        "source_file": "/api/app/Http/Classes/APIClients/ZillowAPI.php",
+        "exception_code": "0",
+        "http_code": 429,
+        "exception_type": "UnexpectedResponseCodeException",
+        "severity": "major"
+      }
+    },
+    {
+      "input": "Minor outage on TrustpilotAPI: Proxy connection refused\nCode: 23000\nTime on server: 2026-06-01 12:00:00",
+      "output": {
+        "network": "TrustpilotAPI",
+        "server_time": "2026-06-01 12:00:00",
+        "source_file": null,
+        "exception_code": "23000",
+        "http_code": 0,
+        "exception_type": "Error",
+        "severity": "minor"
+      }
+    }
+  ]
+}

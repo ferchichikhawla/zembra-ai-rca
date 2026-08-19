@@ -1,0 +1,191 @@
+{
+  "rag_template": {
+    "version": "1.0",
+    "strategy": "semantic_unit_chunking",
+    "files": [
+      {
+        "file_id": "yell_review_network",
+        "path": "App/Http/Classes/ReviewNetworks/Yell.php",
+        "namespace": "App\\Http\\Classes\\ReviewNetworks",
+        "parent_class": "ReviewNetwork",
+        "chunks": [
+          {
+            "chunk_id": "yell.constants",
+            "type": "constants",
+            "lines": "17-36",
+            "description": "All class-level constants",
+            "dependencies": ["YellAPI", "ReviewNetwork::SLUG_REGEX"],
+            "code": "public const string NAME_SHORT = 'yell';\n\npublic const string NAME_PRETTY = 'Yell';\n\npublic const string API_CLASS = YellAPI::class;\n\nprotected const string PATTERN_SLUG = '@^(?:(?:(?:(?:(?:https?://)?(?:[\\w-]+\\.)*yell(?:\\.[a-z]{2,3}){1,2})?/)?biz)?/)?([ \\w-]+)/?(?:[?#].*)?$@i';\n\n// https://www.yell.com/biz/andreas-pizzeria-bedford-1889996/\n// Expected: 01234 862229. Actual: 01234 862240\nprotected const array FLUCTUATING_ATTRIBUTES = ['phone'];\n\nprotected const string BASE_URI = 'https://www.yell.com';\n\npublic const array PAGE_MODELS = [[\n\t'slug' => 'andreas-pizzeria-bedford-1889996',\n\t'expectedProperties' => [\n\t\t'addressCountry',\n\t\t'addressLocality',\n\t\t'id',\n\t\t'name',\n\t\t'photos.12',\n\t\t'postalCode',\n\t\t'productsAndServices.8',\n\t\t'profileImage',\n\t\t'rating',\n\t\t'reviewCount',\n\t\t'streetAddress',\n\t\t'telephone',\n\t\t'website'\n\t]\n]];"
+          },
+          {
+            "chunk_id": "yell.setAttributes",
+            "type": "method",
+            "visibility": "protected",
+            "name": "setAttributes",
+            "lines": "38-70",
+            "description": "Hydrates all model fields from API payload. Maps address fields, rating, review counts, categories, phone, photos, website.",
+            "dependencies": ["ReviewNetwork::setSlugAndAlias", "ReviewNetwork::formatAddressFromFields", "ReviewNetwork::setPhotos", "ReviewNetwork::setCommonAttributes"],
+            "code": "/**\n * @throws InvalidArgumentException\n * @throws InvalidPageException\n */\nprotected function setAttributes(array $payload): void {\n\t$this->setSlugAndAlias($payload['id']);\n\t$this->model->remote_id = $this->model->slug;\n\t$this->model->name = $payload['name'];\n\t$this->model->url = $payload['id'];\n\n\t$this->model->global_rating = $payload['rating'];\n\t$this->model->native_total_reviews_count = $payload['reviewCount'] ?? $payload['ratingCount'];\n\t$this->model->native_active_reviews_count = $this->model->native_total_reviews_count;\n\n\t$this->model->street_address = $payload['streetAddress'] ?? null;\n\t$this->model->city = $payload['addressLocality'] ?? null;\n\t$this->model->postal_code = $payload['postalCode'] ?? null;\n\t$this->model->country = $payload['addressCountry'] ?? null;\n\t$this->formatAddressFromFields();\n\n\t$this->model->categories = $payload['productsAndServices'] ?? null;\n\t$this->model->phone = $payload['telephone'] ?? null;\n\t$this->model->profile_image = $payload['profileImage'] ?? null;\n\t$this->setPhotos($payload['photos'] ?? []);\n\t$this->model->website = $payload['website'] ?? null;\n\n\t$this->model->setCommonAttributes($payload);\n}"
+          },
+          {
+            "chunk_id": "yell.validateCrawledData",
+            "type": "method",
+            "visibility": "public static",
+            "name": "validateCrawledData",
+            "lines": "72-84",
+            "description": "Validates raw HTML body from crawler. Checks for presence of review div with itemprop=review.",
+            "dependencies": ["XPath", "InvalidDataFormatFromSource"],
+            "code": "/**\n * @throws InvalidDataFormatFromSource\n * @throws MalformedXPathQueryException\n */\npublic static function validateCrawledData(string $body, Request $request): ?string {\n\tif (empty($body)) {\n\t\tthrow new InvalidDataFormatFromSource(static::NAME_PRETTY, $body, 'Empty response');\n\t}\n\n\tif (!new XPath($body)->hasChild('div')->hasClass('review')->hasAttributeEquals('itemprop', 'review')->exists()) {\n\t\tthrow new InvalidDataFormatFromSource(static::NAME_PRETTY, $body, 'Could not find reviews in the page');\n\t}\n\n\treturn null;\n}"
+          },
+          {
+            "chunk_id": "yell.parseReviews",
+            "type": "method",
+            "visibility": "protected",
+            "name": "parseReviews",
+            "lines": "86-90",
+            "description": "Extracts raw review nodes from HTML body using XPath. Returns all div.review[itemprop=review] elements.",
+            "dependencies": ["XPath"],
+            "code": "/**\n * @throws MalformedXPathQueryException\n */\nprotected function parseReviews(string $payload, Request $request): array {\n\treturn new XPath($payload)->hasChild('div')->hasClass('review')->hasAttributeEquals('itemprop', 'review')->get();\n}"
+          },
+          {
+            "chunk_id": "yell.parseReview",
+            "type": "method",
+            "visibility": "protected",
+            "name": "parseReview",
+            "lines": "92-152",
+            "description": "Transforms raw XPath review node into Review object. Extracts rating, title, body, author name/url, and optional business reply (remote_id, timestamp, body).",
+            "dependencies": ["yell.getRawReviewTimestamp", "ReviewNetwork::instantiateNewReview", "ReviewNetwork::setReviewAuthor", "ReviewNetwork::getDefaultReplyAuthorId"],
+            "code": "/**\n * @throws MalformedXPathQueryException\n */\nprotected function parseReview(XPath|array $rawReview, Request $request): Review {\n\t$review = $this->instantiateNewReview($rawReview, $request);\n\t$raw['id'] = $review->remote_id;\n\t$raw['timestamp'] = $this->getRawReviewTimestamp($rawReview);\n\t$raw['rating'] = $rawReview->clone()\n\t\t->hasChild('span')\n\t\t->hasClass('starRating--value')\n\t\t->hasAttributeEquals('itemprop', 'ratingValue')\n\t\t->content();\n\n\t$raw['reviewTitle'] = $rawReview->clone()\n\t\t->hasChild('h4')\n\t\t->hasClass('review--title')\n\t\t->content();\n\n\t$raw['reviewBody'] = $rawReview->clone()\n\t\t->hasChild('div')\n\t\t->hasClass('review--content')\n\t\t->content();\n\n\t$authorSelector = $rawReview->clone()\n\t\t->hasChild('a')\n\t\t->hasAttributeEquals('data-tracking', 'REVIEW:USERNAME');\n\n\t$raw['authorName'] = $authorSelector->content();\n\t$raw['authorUrl'] = $authorSelector->attr('href');\n\t$this->setReviewAuthor($review, $review->remote_id, $raw['authorName'], ['url' => static::BASE_URI . $raw['authorUrl']]);\n\t$review->rating = floatval($raw['rating']);\n\t$review->addToText($raw['reviewTitle']);\n\t$review->addToText($raw['reviewBody']);\n\t$reviewReply = $rawReview->clone()->hasChild('div')->hasClass('review--businessResponse');\n\tif ($reviewReply->exists()) {\n\t\t$raw['businessResponseId'] = $reviewReply->clone()\n\t\t\t->hasImmediateChild('div')\n\t\t\t->hasClass('review--comment')\n\t\t\t->attr('id');\n\n\t\t$raw['businessResponseTimestamp'] = $reviewReply->clone()\n\t\t\t->hasChild('span')\n\t\t\t->hasClass('review--commentDate')\n\t\t\t->attr('datetime');\n\n\t\t$raw['businessResponseBody'] = $reviewReply->clone()\n\t\t\t->hasChild('span')\n\t\t\t->hasClass('review--commentContent')\n\t\t\t->content();\n\n\t\t$review->fetchedReplies = [[\n\t\t\t'remote_id' => $raw['businessResponseId'],\n\t\t\t'text' => $raw['businessResponseBody'],\n\t\t\t'timestamp' => strtotime($raw['businessResponseTimestamp']),\n\t\t\t'author_id' => $this->getDefaultReplyAuthorId()\n\t\t]];\n\t}\n\n\t$review->raw_data = $raw;\n\n\treturn $review;\n}"
+          },
+          {
+            "chunk_id": "yell.getReviewIdFromRaw",
+            "type": "method",
+            "visibility": "protected",
+            "name": "getReviewIdFromRaw",
+            "lines": "154-158",
+            "description": "Extracts unique review identifier from raw XPath node via the id attribute.",
+            "dependencies": [],
+            "code": "/**\n * @throws MalformedXPathQueryException\n */\nprotected function getReviewIdFromRaw(XPath|array $rawReview, Request $request): string {\n\treturn $rawReview->attr('id');\n}"
+          },
+          {
+            "chunk_id": "yell.getReviewTimestampFromRaw",
+            "type": "method",
+            "visibility": "protected",
+            "name": "getReviewTimestampFromRaw",
+            "lines": "160-167",
+            "description": "Parses ISO 8601 datetime string from review--date div to Unix timestamp.",
+            "dependencies": ["yell.getRawReviewTimestamp"],
+            "code": "/**\n * @throws MalformedXPathQueryException\n */\nprotected function getReviewTimestampFromRaw(XPath|array $rawReview, Request $request): int {\n\t// Format or example: 2024-11-17T15:38:44Z\n\t$reviewTimestamp = $this->getRawReviewTimestamp($rawReview);\n\n\treturn strtotime($reviewTimestamp);\n}"
+          },
+          {
+            "chunk_id": "yell.getRawReviewTimestamp",
+            "type": "method",
+            "visibility": "protected",
+            "name": "getRawReviewTimestamp",
+            "lines": "169-175",
+            "description": "Reads the datetime attribute from div.review--date[itemprop=datePublished].",
+            "dependencies": ["XPath"],
+            "code": "/**\n * @throws MalformedXPathQueryException\n */\nprotected function getRawReviewTimestamp(XPath $rawReview): string {\n\treturn $rawReview->hasChild('div')\n\t\t->hasClass('review--date')\n\t\t->hasAttributeEquals('itemprop', 'datePublished')\n\t\t->attr('datetime');\n}"
+          },
+          {
+            "chunk_id": "yell.parseBusinessHours",
+            "type": "method",
+            "visibility": "public",
+            "name": "parseBusinessHours",
+            "lines": "177-194",
+            "description": "Converts raw businessHours array from model into standard interval structure. Handles multi-row days and 'Open 24 Hours' normalization (done upstream in YellAPI).",
+            "dependencies": ["ReviewNetwork::getBusinessHoursStandardStructure"],
+            "code": "public function parseBusinessHours(): array {\n\tif (empty($this->model->raw_data['businessHours'])) {\n\t\treturn [];\n\t}\n\n\t$currentDay = '';\n\t$standardOutput = static::getBusinessHoursStandardStructure();\n\tforeach ($this->model->raw_data['businessHours'] as $intervalSchedule) {\n\t\tif ($intervalSchedule['day'] !== '') {\n\t\t\t$currentDay = $intervalSchedule['day'];\n\t\t}\n\n\t\t$standardOutput[$currentDay]['intervals'][] = str_replace(' ', '', $intervalSchedule['hours']);\n\t}\n\n\treturn $standardOutput;\n}"
+          },
+          {
+            "chunk_id": "yell.processFailedResponse",
+            "type": "method",
+            "visibility": "public static",
+            "name": "processFailedResponse",
+            "lines": "196-204",
+            "description": "Overrides parent to throw InvalidPageException on HTTP 410 Gone, delegating all other failures to parent.",
+            "dependencies": ["CrawlAttempt", "InvalidPageException", "ReviewNetwork::processFailedResponse"],
+            "code": "/**\n * @throws CrawlingException\n * @throws InvalidPageException\n */\npublic static function processFailedResponse(CrawlAttempt $crawlAttempt, array $response): void {\n\tif ($response['code'] === Controller::RESPONSE_CODE_GONE_410) {\n\t\tthrow new InvalidPageException([static::NAME_SHORT]);\n\t}\n\n\tparent::processFailedResponse($crawlAttempt, $response);\n}"
+          }
+        ]
+      },
+      {
+        "file_id": "yell_api_client",
+        "path": "App/Http/Classes/APIClients/YellAPI.php",
+        "namespace": "App\\Http\\Classes\\APIClients",
+        "parent_class": "Yell",
+        "traits": ["NetworkAPI"],
+        "chunks": [
+          {
+            "chunk_id": "yell_api.constants",
+            "type": "constants",
+            "lines": "20-34",
+            "description": "API-specific constants: proxy method (CLI_CURL), browser impersonation, proxy country (gb), listing URI, default headers.",
+            "dependencies": ["ProxyConfig", "Yell::BASE_URI"],
+            "code": "protected const ?string PREFERRED_PROXY_METHOD = ProxyConfig::METHOD_CLI_CURL;\n\nprotected const ?bool ALWAYS_IMPERSONATE_BROWSER_WITH_CURL = true;\n\nprotected const ?string PROXY_COUNTRY = 'gb';\n\nprotected const string LISTING_URI = self::BASE_URI . '/biz/';\n\nprotected const ?array DEFAULT_HEADERS = [\n\t'referer' => 'https://www.yell.com/',\n\t'Accept-Encoding' => 'identity'\n];"
+          },
+          {
+            "chunk_id": "yell_api.getBySlug",
+            "type": "method",
+            "visibility": "public static",
+            "name": "getBySlug",
+            "lines": "36-46",
+            "description": "Fetches listing details by slug. Sends GET to /biz/{slug}, accepts 404/410 as proxy-acceptable codes, then delegates to validateResponse.",
+            "dependencies": ["yell_api.validateResponse", "ProxyConfig", "Controller"],
+            "code": "/**\n * @throws InvalidDataFormatFromSource\n * @throws InvalidPageException\n * @throws MalformedXPathQueryException\n * @throws UnexpectedResponseCodeException\n */\npublic static function getBySlug(string $slug): array {\n\t$request = static::createRequest(static::LISTING_URI . $slug, ['proxy' => [ProxyConfig::PARAM_ACCEPTABLE_CODES => [Controller::RESPONSE_CODE_NOT_FOUND_404, Controller::RESPONSE_CODE_GONE_410]]]);\n\t$response = $request->run();\n\n\treturn static::validateResponse($response);\n}"
+          },
+          {
+            "chunk_id": "yell_api.validateResponse",
+            "type": "method",
+            "visibility": "private static",
+            "name": "validateResponse",
+            "lines": "48-99",
+            "description": "Validates HTML listing response. Checks HTTP code (404/410 → InvalidPageException), empty body, and presence of div.businessCard--details. Extracts: name (h1.businessCard--businessName), website (a[data-tracking=AP:CN:WL]), photos (div#photoThumbnails meta[itemprop=url]), aboutUs, reviewCount, productsAndServices, businessHours (table.openingHours with day/hours normalization for Open 24 Hours → 00:00-23:59). Delegates field extraction to parseListingDetails.",
+            "dependencies": ["yell_api.parseListingDetails", "XPath", "InvalidDataFormatFromSource", "InvalidPageException", "UnexpectedResponseCodeException"],
+            "code": "/**\n * @throws InvalidDataFormatFromSource\n * @throws InvalidPageException\n * @throws MalformedXPathQueryException\n * @throws UnexpectedResponseCodeException\n */\nprivate static function validateResponse(array $response): array {\n\t['code' => $code, 'body' => $body] = $response;\n\tif ($code !== Controller::RESPONSE_CODE_OK_200) {\n\t\tif (in_array($code, [Controller::RESPONSE_CODE_NOT_FOUND_404, Controller::RESPONSE_CODE_GONE_410])) {\n\t\t\tthrow new InvalidPageException([static::NAME_SHORT]);\n\t\t}\n\n\t\tthrow new UnexpectedResponseCodeException(static::NAME_PRETTY, $response);\n\t}\n\n\tif (empty($body)) {\n\t\tthrow new InvalidDataFormatFromSource(static::NAME_PRETTY, $body, 'Empty response');\n\t}\n\n\t$xPath = new XPath($body);\n\t$listingDetails = $xPath->clone()->hasChild('div')->hasClass('businessCard--details');\n\tif (!$listingDetails->exists()) {\n\t\tthrow new InvalidDataFormatFromSource(static::NAME_PRETTY, $body, 'Could not find listing details');\n\t}\n\n\t$payload = static::parseListingDetails($listingDetails);\n\t$payload['name'] = $listingDetails->clone()->hasChild('h1')->hasClass('businessCard--businessName')->content();\n\t$payload['website'] = $listingDetails->clone()->hasChild('a')->hasClass('businessCard--callToAction')->hasAttributeEquals('data-tracking', 'AP:CN:WL')->attr('href');\n\n\t$payload['photos'] = $xPath->clone()\n\t\t->hasChild('div')\n\t\t->hasClass('businessContent--photos')\n\t\t->hasAttributeEquals('id', 'photoThumbnails')\n\t\t->hasChild('div')\n\t\t->hasClass('hScroll--item')\n\t\t->each(static fn(XPath $photo) => $photo->hasChild('meta')->hasAttributeEquals('itemprop', 'url')->attr('content'));\n\n\t$payload['aboutUs'] = $xPath->clone()->hasChild('div')->hasClass('business--aboutUs')->content();\n\n\t$payload['reviewCount'] = $xPath->clone()->hasChild('span')->hasAttributeEquals('itemprop', 'reviewCount')->content();\n\t$payload['reviewCount'] = intval($payload['reviewCount']);\n\n\t$payload['productsAndServices'] = $xPath->clone()\n\t\t->hasChild('div')\n\t\t->hasClass('row')\n\t\t->hasAttributeEquals('itemprop', 'hasOfferCatalog')\n\t\t->hasChild('span')\n\t\t->hasAttributeEquals('itemprop', 'name')\n\t\t->each(static fn(XPath $category) => $category->content());\n\n\t$payload['businessHours'] = $xPath->hasChild('table')\n\t\t->hasClass('openingHours')\n\t\t->hasChild('tr')\n\t\t->hasAttributeEquals('itemprop', 'openingHours')\n\t\t->each(static function(XPath $row): array {\n\t\t\t$day = $row->clone()->hasImmediateChild('td')->hasClass('openingHours--day')->content();\n\t\t\t$hoursRaw = $row->clone()->hasImmediateChild('td')->notHasClass('openingHours--day')->content();\n\t\t\t$hours = $hoursRaw === 'Open 24 Hours' ? '00:00-23:59' : $hoursRaw;\n\n\t\t\treturn ['day' => $day, 'hours' => $hours];\n\t\t});\n\n\treturn $payload;\n}"
+          },
+          {
+            "chunk_id": "yell_api.parseListingDetails",
+            "type": "method",
+            "visibility": "private static",
+            "name": "parseListingDetails",
+            "lines": "101-120",
+            "description": "Shared XPath extraction for both listing and search result nodes. Extracts: id (meta[itemprop=url] with //biz → /biz fix), rating (span.starRating--average, null if empty), ratingCount (span.starRating--total, digits only), streetAddress, addressLocality, postalCode, addressCountry (all under span[itemprop=address]), profileImage (meta[itemprop='logo image']), telephone.",
+            "dependencies": ["XPath"],
+            "code": "/**\n * @throws MalformedXPathQueryException\n */\nprivate static function parseListingDetails(XPath $selector): array {\n\t$payload['id'] = $selector->clone()->hasChild('meta')->hasAttributeEquals('itemprop', 'url')->attr('content');\n\t$payload['id'] = str_replace('//biz', '/biz', $payload['id']);\n\t$payload['rating'] = $selector->clone()->hasChild('span')->hasClass('starRating--average')->content();\n\t$payload['rating'] = empty($payload['rating']) ? null : floatval($payload['rating']);\n\t$payload['ratingCount'] = $selector->clone()->hasChild('span')->hasClass('starRating--total')->content();\n\t$payload['ratingCount'] = intval(preg_replace('/\\D/', '', $payload['ratingCount'] ?? '0'));\n\t$addressSelector = $selector->clone()->hasChild('span')->hasAttributeEquals('itemprop', 'address');\n\t$payload['streetAddress'] = $addressSelector->clone()->hasChild('span')->hasAttributeEquals('itemprop', 'streetAddress')->content();\n\t$payload['streetAddress'] = deepTrim($payload['streetAddress'], ',');\n\t$payload['addressLocality'] = $addressSelector->clone()->hasChild('span')->hasAttributeEquals('itemprop', 'addressLocality')->content();\n\t$payload['postalCode'] = $addressSelector->clone()->hasChild('span')->hasAttributeEquals('itemprop', 'postalCode')->content();\n\t$payload['addressCountry'] = $addressSelector->clone()->hasChild('span')->hasAttributeEquals('itemprop', 'addressCountry')->content();\n\t$payload['profileImage'] = $selector->clone()->hasChild('meta')->hasAttributeEquals('itemprop', 'logo image')->attr('content');\n\t$payload['telephone'] = $selector->clone()->hasChild('span')->hasAttributeEquals('itemprop', 'telephone')->content();\n\n\treturn $payload;\n}"
+          },
+          {
+            "chunk_id": "yell_api.getSearchQuery",
+            "type": "method",
+            "visibility": "public static",
+            "name": "getSearchQuery",
+            "lines": "122-135",
+            "description": "Builds GET request to /ucs/UcsSearchAction.do with keywords=name and location=city|region|'United Kingdom'. Note: Yell always requires a location; 'United Kingdom' is the fallback since the platform is UK-only.",
+            "dependencies": ["ProxyConfig", "Controller"],
+            "code": "public static function getSearchQuery(string $name, array $addressBlob): Request {\n\t// Yell requires a location for searching, even if you try to remove it will default to 'United Kingdom'\n\t// In order to make it searchable we've added 'United Kingdom' as a fallback since the website only operates in the UK.\n\treturn self::createRequest(self::BASE_URI . '/ucs/UcsSearchAction.do', [\n\t\t'proxy' => [ProxyConfig::PARAM_ACCEPTABLE_CODES => [Controller::RESPONSE_CODE_NOT_FOUND_404, Controller::RESPONSE_CODE_GONE_410]],\n\t\t'params' => [\n\t\t\t'keywords' => $name,\n\t\t\t'location' => $addressBlob['city'] ?? $addressBlob['region'] ?? 'United Kingdom'\n\t\t]\n\t]);\n}"
+          },
+          {
+            "chunk_id": "yell_api.validateSearchResponse",
+            "type": "method",
+            "visibility": "public static",
+            "name": "validateSearchResponse",
+            "lines": "137-175",
+            "description": "Validates search HTML response. Checks HTTP code, empty body, presence of div.results--capsuleList. Iterates article.businessCapsule elements and extracts: name (h2[itemprop=name]), website (a[data-test=localBusiness--website]), productsAndServices (li.businessCapsule--servicesItem + span.businessCapsule--classification), plus all fields from parseListingDetails.",
+            "dependencies": ["yell_api.parseListingDetails", "XPath", "InvalidDataFormatFromSource", "InvalidPageException", "UnexpectedResponseCodeException"],
+            "code": "/**\n * @throws InvalidDataFormatFromSource\n * @throws InvalidPageException\n * @throws MalformedXPathQueryException\n * @throws UnexpectedResponseCodeException\n */\npublic static function validateSearchResponse(array $response): array {\n\t['code' => $code, 'body' => $body] = $response;\n\tif ($code !== Controller::RESPONSE_CODE_OK_200) {\n\t\tif (in_array($code, [Controller::RESPONSE_CODE_NOT_FOUND_404, Controller::RESPONSE_CODE_GONE_410])) {\n\t\t\tthrow new InvalidPageException([static::NAME_SHORT]);\n\t\t}\n\n\t\tthrow new UnexpectedResponseCodeException(static::NAME_PRETTY, $response);\n\t}\n\n\tif (empty($body)) {\n\t\tthrow new InvalidDataFormatFromSource(static::NAME_PRETTY, $body, 'Empty response');\n\t}\n\n\t$xPath = new XPath($body);\n\t$candidates = $xPath->hasChild('div')->hasClass('results--capsuleList');\n\tif (!$candidates->exists()) {\n\t\tthrow new InvalidPageException([static::NAME_SHORT]);\n\t}\n\n\treturn $xPath->hasChild('article')\n\t\t->hasClass('businessCapsule')\n\t\t->each(static function(XPath $selector): array {\n\t\t\t$candidate = static::parseListingDetails($selector);\n\t\t\t$candidate['name'] = $selector->clone()->hasChild('h2')->hasAttributeEquals('itemprop', 'name')->content();\n\t\t\t$candidate['website'] = $selector->clone()->hasChild('a')->hasAttributeEquals('data-test', 'localBusiness--website')->attr('href');\n\t\t\t$candidate['productsAndServices'] = $selector->clone()->hasChild('li')->hasClass('businessCapsule--servicesItem')->each(static fn(XPath $category) => $category->ImmediateContent());\n\t\t\t$candidate['productsAndServices'][] = $selector->clone()->hasChild('span')->hasClass('businessCapsule--classification')->content();\n\n\t\t\treturn $candidate;\n\t\t});\n}"
+          },
+          {
+            "chunk_id": "yell_api.getReviewRequests",
+            "type": "method",
+            "visibility": "protected static",
+            "name": "getReviewRequests",
+            "lines": "177-196",
+            "description": "Generates review fetch requests. Always fetches the listing page (first 5 reviews). If totalReviewCount > 5, also fetches {url}/reviews?version=2&showAllReviews=true to get all remaining reviews at once. This two-request pattern is due to Yell's own 'show all reviews' behavior.",
+            "dependencies": ["ProxyConfig", "Controller", "ReviewPage"],
+            "code": "protected static function getReviewRequests(ReviewPage $reviewPage, int $totalReviewCount): array {\n\t// Yell has a weird behavior where they fetch the first 5 reviews with the listing details\n\t// and after clicking 'show all reviews' they send a request to fetch all the remaining reviews at once\n\t// hence the need for these 2 requests\n\t$requests = [];\n\t$requests[] = static::createRequest($reviewPage->url, ['proxy' => [ProxyConfig::PARAM_ACCEPTABLE_CODES => [Controller::RESPONSE_CODE_NOT_FOUND_404, Controller::RESPONSE_CODE_GONE_410]]]);\n\n\tif ($totalReviewCount > 5) {\n\t\t$requests[] = static::createRequest(deepTrim($reviewPage->url, '/') . '/reviews', [\n\t\t\t'proxy' => [ProxyConfig::PARAM_ACCEPTABLE_CODES => [Controller::RESPONSE_CODE_NOT_FOUND_404, Controller::RESPONSE_CODE_GONE_410]],\n\t\t\t'params' => [\n\t\t\t\t'version' => 2,\n\t\t\t\t'showAllReviews' => 'true'\n\t\t\t]\n\t\t]);\n\t}\n\n\treturn $requests;\n}"
+          }
+        ]
+      }
+    ]
+  }
+}

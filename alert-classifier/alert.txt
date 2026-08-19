@@ -1,0 +1,11 @@
+Unable to fetch data from Instagram [0]: cURL error 5: Could not resolve proxy: proxy-svc (see https://curl.haxx.se/libcurl/c/libcurl-errors.html) for http://www.instagram.com/zubirahmedmp
+File
+/api/app/Http/Classes/SocialNetworks/Instagram/InstagramUserAPI.php
+Line
+122
+Exception
+UnexpectedResponseCodeException
+Code
+0
+Time on server
+2026-04-08 13:02:48

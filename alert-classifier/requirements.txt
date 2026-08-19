@@ -1,0 +1,17 @@
+pandas
+scikit-learn
+transformers
+torch
+openpyxl
+numpy
+joblib
+fastapi
+uvicorn[standard]
+sentence-transformers
+requests
+pika
+groq
+pytest
+hypothesis
+pymysql
+reportlab

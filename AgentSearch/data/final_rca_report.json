@@ -1,0 +1,140 @@
+{
+    "alert": {
+        "exception": "RedisException",
+        "message": "OOM command not allowed when used memory > 'maxmemory'.",
+        "file": "/api/vendor/illuminate/redis/Connections/PhpRedisConnection.php",
+        "line": 406,
+        "classifier": "Infra Failure",
+        "service_target": "Redis",
+        "reasoning": "The Redis instance hit its maxmemory limit, causing it to reject write commands. This is not a Parser Error because the failure occurs at the infrastructure layer before any data is parsed. The impact is that Horizon workers can no longer enqueue or process jobs until memory is freed or the limit is raised.",
+        "extracted_signals": {
+            "keywords": [
+                "Redis maxmemory exceeded",
+                "OOM command rejected",
+                "write commands failing"
+            ],
+            "http_codes": [
+                "406"
+            ],
+            "sql_columns": [],
+            "service_names": [
+                "Redis"
+            ],
+            "timestamps": [
+                "2026-07-15 15:26:20"
+            ],
+            "other": []
+        }
+    },
+    "pipeline_type": "REUSE_DIRECT",
+    "similarity_tier": "REUSE_DIRECT",
+    "best_score": 1.0,
+    "queries_used": {
+        "queries": [
+            "Redis maxmemory limit exceeded causing OOM command rejection",
+            "OOM error in Redis due to maxmemory setting",
+            "Redis maxmemory settings for preventing OOM command rejections"
+        ],
+        "layer": "INFRA_LAYER",
+        "category": "Infra Failure"
+    },
+    "context_sources": {
+        "bug_located": false,
+        "rag_network": null,
+        "rag_chunks": 0,
+        "rag_mode": null,
+        "web_sources": [
+            "https://stackoverflow.com/questions/66123541/debugging-redis-oom-command-not-allowed-when-used-memory-maxmemory",
+            "https://stackoverflow.com/questions/59489547/oom-command-not-allowed-when-used-memory-maxmemory-for-an-amazon-elasticac",
+            "https://stackoverflow.com/questions/18430324/how-to-debug-the-error-oom-command-not-allowed-when-used-memory-maxmemory"
+        ],
+        "web_evidence": 5,
+        "case_memory_count": 3,
+        "case_memory_scores": [
+            1.0,
+            1.0,
+            1.0
+        ],
+        "similarity_tier": "REUSE_DIRECT",
+        "best_score": 1.0,
+        "total_evidence": 5
+    },
+    "rca": {
+        "root_cause_likely": {
+            "bug_type": "SYSTEM BUG",
+            "observed_facts": [
+                "RedisException with message 'OOM command not allowed when used memory > 'maxmemory''",
+                "File path /api/vendor/illuminate/redis/Connections/PhpRedisConnection.php:406"
+            ],
+            "hypothesis": "It is likely that the Redis instance has exceeded its maxmemory limit, causing the OOM command not allowed error, suggests the need to investigate Redis memory usage and configuration.",
+            "summary": "The RedisException indicates a memory issue with Redis, likely due to exceeding the maxmemory limit, which is consistent with the error message and file path, but this hypothesis needs confirmation through investigation.",
+            "technical_analysis": "The error message 'OOM command not allowed when used memory > 'maxmemory'' in the RedisException, along with the file path /api/vendor/illuminate/redis/Connections/PhpRedisConnection.php, indicates that the issue is related to the Redis connection and its memory usage, as seen in the stack trace, which is consistent with known patterns of Redis memory issues (source: [1] https://stackoverflow.com/questions/66123541/debugging-redis-oom-command-not-allowed-when-used-memory-maxmemory).",
+            "most_common_causes": [
+                {
+                    "rank": 1,
+                    "cause": "Redis maxmemory limit exceeded",
+                    "explanation": "The error message and file path support this hypothesis, and investigation of Redis memory usage and configuration would confirm it, by checking the output of 'redis-cli INFO MEMORY' and 'redis-cli CONFIG GET maxmemory'.",
+                    "likely": true,
+                    "confidence": "high"
+                }
+            ]
+        },
+        "alternative_causes": [
+            {
+                "cause": "Insufficient Redis memory allocation",
+                "reason_not_excluded": "This cannot be ruled out yet without checking the Redis configuration and memory allocation, which would require investigation of the Redis setup and potentially adjusting the maxmemory limit."
+            },
+            {
+                "cause": "Redis connection issues",
+                "reason_not_excluded": "This cannot be ruled out yet without checking the Redis connection settings and logs, which would require investigation of the connection parameters and potentially adjusting the connection timeout or retry settings."
+            },
+            {
+                "cause": "High memory usage by other processes",
+                "reason_not_excluded": "This cannot be ruled out yet without checking the system resource usage and potentially adjusting the resource allocation or terminating other high-memory processes."
+            }
+        ],
+        "investigation": {
+            "objective": "To confirm or refute the hypothesis that the Redis instance has exceeded its maxmemory limit.",
+            "checks": [
+                {
+                    "check": "redis-cli INFO MEMORY",
+                    "expected_if_confirmed": "Output showing used_memory and maxmemory values, with used_memory approaching or exceeding maxmemory.",
+                    "expected_if_refuted": "Output showing used_memory significantly below maxmemory, indicating other potential causes."
+                },
+                {
+                    "check": "redis-cli CONFIG GET maxmemory",
+                    "expected_if_confirmed": "Output showing the current maxmemory limit, which can be compared to the used_memory value.",
+                    "expected_if_refuted": "Output showing a different configuration setting that could be contributing to the issue."
+                }
+            ],
+            "evidence_needed": [
+                "Redis configuration files, system resource usage logs"
+            ]
+        },
+        "practical_actions": [
+            {
+                "step": "1 – Immediate",
+                "narrative": "Increase the maxmemory limit to temporarily alleviate the issue and allow for further investigation, by running the command 'redis-cli CONFIG SET maxmemory 16GB'.",
+                "command": "redis-cli CONFIG SET maxmemory 16GB",
+                "code_snippet": "",
+                "snippet_language": ""
+            },
+            {
+                "step": "2 – Short-term",
+                "narrative": "Set the maxmemory-policy to allkeys-lru to evict keys when the maxmemory limit is reached, by running the command 'redis-cli CONFIG SET maxmemory-policy allkeys-lru'.",
+                "command": "redis-cli CONFIG SET maxmemory-policy allkeys-lru",
+                "code_snippet": "",
+                "snippet_language": ""
+            },
+            {
+                "step": "3 – Long-term",
+                "narrative": "Terminate the Horizon workers to prevent further memory usage and allow for a restart with the new Redis configuration, by running the command 'php artisan horizon:terminate'.",
+                "command": "php artisan horizon:terminate",
+                "code_snippet": "",
+                "snippet_language": ""
+            }
+        ],
+        "dangerous_actions": []
+    },
+    "execution_time_seconds": 508.9
+}

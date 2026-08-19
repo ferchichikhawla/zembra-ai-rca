@@ -1,0 +1,261 @@
+{
+  "rag_template": {
+    "version": "1.0",
+    "strategy": "semantic_unit_chunking",
+    "files": [
+      {
+        "file_id": "glassdoor_review_network",
+        "path": "App/Http/Classes/ReviewNetworks/Glassdoor.php",
+        "namespace": "App\\Http\\Classes\\ReviewNetworks",
+        "parent_class": "ReviewNetwork",
+        "chunks": [
+          {
+            "chunk_id": "glassdoor.constants",
+            "type": "constants",
+            "lines": "17-36",
+            "description": "All class-level constants",
+            "dependencies": ["GlassdoorAPI", "ReviewNetwork::SLUG_REGEX"],
+            "code": "public const string NAME_SHORT = 'glassdoor';\n\npublic const string NAME_PRETTY = 'Glassdoor';\n\npublic const string API_CLASS = GlassdoorAPI::class;\n\npublic const string BASE_URI = 'https://www.glassdoor.com';\n\npublic const string PATTERN_SLUG = '@^(?:(?:(?:(?:(?:https?://)?(?:[\\w-]+\\.)*glassdoor(?:\\.[a-z]{2,3}){1,2})?/)?[a-zA-Z]+)?/)?((?:(?:' . self::SLUG_REGEX . '-)?(?:E|EI_IE))?\\d+)(?:(?:_P\\d+)?(?:\\..+)*(?:\\.htm(?:[?#].*)?)?)?$@iu';\n\npublic const array PAGE_MODELS = [[\n\t'slug' => 'Tower-Health-Reviews-E1833870',\n\t'expectedProperties' => [\n\t\t'id',\n\t\t'largeLogoUrl',\n\t\t'links.reviewsUrl',\n\t\t'shortName',\n\t\t'headquarters',\n\t\t'website',\n\t\t'counts.reviewCount',\n\t\t'ratings.overallRating'\n\t]\n]];"
+          },
+          {
+            "chunk_id": "glassdoor.validateCrawledData",
+            "type": "method",
+            "visibility": "public static",
+            "name": "validateCrawledData",
+            "lines": "41-57",
+            "description": "Validates raw JSON body from crawler",
+            "dependencies": ["Request", "InvalidDataFormatFromSource"],
+            "code": "/**\n * @throws InvalidDataFormatFromSource\n */\npublic static function validateCrawledData(string $body, Request $request): ?string {\n\tif (empty($body)) {\n\t\tthrow new InvalidDataFormatFromSource(static::NAME_PRETTY, $body, 'Empty response');\n\t}\n\n\t$payload = json_decode($body, true);\n\tif (is_null($payload) || json_last_error() !== JSON_ERROR_NONE) {\n\t\tthrow new InvalidDataFormatFromSource(static::NAME_PRETTY, $body, 'Not valid JSON');\n\t}\n\n\tif (!array_key_exists('data', $payload) || !is_array($payload['data']) || !array_key_exists('employerReviewsRG', $payload['data']) || !is_array($payload['data']['employerReviewsRG']) || !array_key_exists('reviews', $payload['data']['employerReviewsRG'])) {\n\t\tthrow new InvalidDataFormatFromSource(static::NAME_PRETTY, $body, 'Not the expected data structure for reviews');\n\t}\n\n\tif (!empty($payload['errors'][0]['message'])) {\n\t\tthrow new InvalidDataFormatFromSource(static::NAME_PRETTY, $body, $payload['errors'][0]['message']);\n\t}\n\n\treturn null;\n}"
+          },
+          {
+            "chunk_id": "glassdoor.constructUrl",
+            "type": "method",
+            "visibility": "public",
+            "name": "constructUrl",
+            "lines": "59-62",
+            "description": "Builds the public Glassdoor reviews page URL",
+            "dependencies": ["BASE_URI", "ReviewNetwork::kebabCase"],
+            "code": "public function constructUrl(): ?string {\n\treturn static::BASE_URI . '/Reviews/' . self::kebabCase($this->model->name, true) . '-Reviews-' . $this->model->remote_id . '.html';\n}"
+          },
+          {
+            "chunk_id": "glassdoor.setCandidateAttributes",
+            "type": "method",
+            "visibility": "public",
+            "name": "setCandidateAttributes",
+            "lines": "71-75",
+            "description": "Public entry point to hydrate model from API payload",
+            "dependencies": ["glassdoor.setAttributes"],
+            "code": "/**\n * @param  array  $payload\n *\n * @throws InvalidArgumentException\n * @throws InvalidDataFormatFromSource\n * @throws InvalidPageException\n */\npublic function setCandidateAttributes(array $payload): void {\n\t$payload['allReviewsCount'] = $this->model->native_total_reviews_count ?: ($payload['allReviewsCount'] ?? 0);\n\t$this->setAttributes($payload);\n}"
+          },
+          {
+            "chunk_id": "glassdoor.setAttributes",
+            "type": "method",
+            "visibility": "protected",
+            "name": "setAttributes",
+            "lines": "84-103",
+            "description": "Hydrates all model fields from API payload",
+            "dependencies": ["PATTERN_SLUG", "ReviewNetwork::setSlugAndAlias", "ReviewNetwork::setCommonAttributes"],
+            "code": "/**\n * @param  array  $payload\n *\n * @throws InvalidDataFormatFromSource\n * @throws InvalidArgumentException\n * @throws InvalidPageException\n */\nprotected function setAttributes(array $payload): void {\n\t$url = empty($payload['url']) ? static::BASE_URI . $payload['links']['reviewsUrl'] : $payload['url'];\n\tif (!preg_match(static::PATTERN_SLUG, $url, $matches)) {\n\t\tthrow new InvalidDataFormatFromSource(static::NAME_PRETTY, $url);\n\t}\n\n\t$this->setSlugAndAlias($matches[1]);\n\t$this->model->remote_id = strval($payload['id']);\n\t$this->model->name = $payload['shortName'];\n\t$this->model->url = $url;\n\n\tif (!empty($payload['headquarters'])) {\n\t\t$this->model->formatted_address = $payload['headquarters'];\n\t}\n\n\t$reviewCount = $payload['counts']['reviewCount'];\n\t$this->model->native_total_reviews_count = $reviewCount;\n\t$this->model->native_active_reviews_count = $this->model->native_total_reviews_count;\n\t// When reviews count is 0, the rating is a negative fraction\n\t// Test with this example: \"employerId\": 5726766\n\t$this->model->global_rating = $reviewCount > 0 ? $payload['ratings']['overallRating'] : null;\n\t$this->model->website = $payload['website'] ?? null;\n\t$this->model->profile_image = $payload['largeLogoUrl'] ?? $payload['squareLogoUrl'] ?? null;\n\n\t$this->model->setCommonAttributes($payload);\n}"
+          },
+          {
+            "chunk_id": "glassdoor.parseReviews",
+            "type": "method",
+            "visibility": "protected",
+            "name": "parseReviews",
+            "lines": "105-109",
+            "description": "Extracts raw reviews array from decoded JSON",
+            "dependencies": [],
+            "code": "protected function parseReviews(string $payload, Request $request): array {\n\t$payload = json_decode($payload, true);\n\n\treturn $payload['data']['employerReviewsRG']['reviews'] ?? [];\n}"
+          },
+          {
+            "chunk_id": "glassdoor.updateModelIfApplicable",
+            "type": "method",
+            "visibility": "protected",
+            "name": "updateModelIfApplicable",
+            "lines": "111-131",
+            "description": "Updates review count and rating from employer object inside a review. Guards null reviewCount edge case",
+            "dependencies": ["ReviewNetwork::applyUpdatedNativeTotalCountAndGlobalRating"],
+            "code": "protected function updateModelIfApplicable(string $payload, Request $request): void {\n\t$parsedPayload = json_decode($payload, true);\n\tif (!array_key_exists('reviewCount', $parsedPayload['data']['employerReviewsRG']['reviews'][0]['employer']['counts'] ?? [])) {\n\t\treturn;\n\t}\n\n\t// Example with broken reviews\n\t// It has 13 reviews but returns only 1\n\t// https://www.glassdoor.com/Reviews/DIEPA-Reviews-E2555503.htm?sort.sortType=RD&sort.ascending=false&filter.iso3Language=eng\n\t// It returns reviewCount 'null'\n\tif (is_null($parsedPayload['data']['employerReviewsRG']['reviews'][0]['employer']['counts']['reviewCount'])) {\n\t\treturn;\n\t}\n\n\t$parsedPayload = $parsedPayload['data']['employerReviewsRG']['reviews'][0]['employer'];\n\t$reviewCount = $parsedPayload['counts']['reviewCount'];\n\t$this->applyUpdatedNativeTotalCountAndGlobalRating($reviewCount, ($reviewCount > 0 && array_key_exists('overallRating', $parsedPayload['ratings'] ?? [])) ? $parsedPayload['ratings']['overallRating'] : null);\n}"
+          },
+          {
+            "chunk_id": "glassdoor.parseReview",
+            "type": "method",
+            "visibility": "protected",
+            "name": "parseReview",
+            "lines": "133-180",
+            "description": "Transforms raw review array into Review object",
+            "dependencies": ["glassdoor.parseReplies", "ReviewNetwork::instantiateNewReview", "ReviewNetwork::setReviewAuthor"],
+            "code": "protected function parseReview(XPath|array $rawReview, Request $request): Review {\n\t$review = $this->instantiateNewReview($rawReview, $request);\n\n\t$review->url = static::BASE_URI . $rawReview['links']['reviewDetailUrl'];\n\t$review->rating = floatval($rawReview['ratingOverall']);\n\t$review->language = $rawReview['languageId'];\n\n\t$summary = $rawReview['summaryOriginal'] ?? $rawReview['summary'];\n\t$pros = $rawReview['prosOriginal'] ?? $rawReview['pros'];\n\t$cons = $rawReview['consOriginal'] ?? $rawReview['cons'];\n\t$advice = $rawReview['adviceOriginal'] ?? $rawReview['advice'];\n\n\tif (!empty($summary)) {\n\t\t$review->text = simpleCleanText($summary);\n\t}\n\n\tif (!empty($pros)) {\n\t\tif (!empty($review->text)) {\n\t\t\t$review->text .= PHP_EOL;\n\t\t}\n\t\t$review->text .= 'Pros: ' . simpleCleanText($pros);\n\t}\n\n\tif (!empty($cons)) {\n\t\tif (!empty($review->text)) {\n\t\t\t$review->text .= PHP_EOL;\n\t\t}\n\t\t$review->text .= 'Cons: ' . simpleCleanText($cons);\n\t}\n\n\tif (!empty($advice)) {\n\t\tif (!empty($review->text)) {\n\t\t\t$review->text .= PHP_EOL;\n\t\t}\n\t\t$review->text .= 'Advice to Management: ' . simpleCleanText($advice);\n\t}\n\n\tif ($rawReview['ratingRecommendToFriend'] === 'POSITIVE'){\n\t\t$review->recommendation = 1;\n\t} elseif ($rawReview['ratingRecommendToFriend'] === 'NEGATIVE') {\n\t\t$review->recommendation = -1;\n\t} else {\n\t\t$review->recommendation = 0;\n\t}\n\n\t$review->fetchedReplies = $this->parseReplies($rawReview['employerResponses'], $review->timestamp->toDateTimeString());\n\t$this->setReviewAuthor($review, $rawReview['authorId'] ?? $review->remote_id, $rawReview['jobTitle']['text'] ?? null, ['location' => $rawReview['location']['name'] ?? null]);\n\n\t$review->raw_data = $rawReview;\n\n\treturn $review;\n}"
+          },
+          {
+            "chunk_id": "glassdoor.parseReplies",
+            "type": "method",
+            "visibility": "private",
+            "name": "parseReplies",
+            "lines": "182-190",
+            "description": "Maps raw employer responses to normalized reply arrays",
+            "dependencies": ["ReviewNetwork::getDefaultReplyAuthorId", "Carbon"],
+            "code": "private function parseReplies(?array $rawReplies, string $reviewTimestamp): array {\n\treturn array_map(fn(array $rawReply): array => [\n\t\t'remote_id' => strval($rawReply['id']),\n\t\t'text' => $rawReply['response'],\n\t\t'timestamp' => is_null($rawReply['responseDateTime']) ? $reviewTimestamp : Carbon::createFromTimeString($rawReply['responseDateTime'])->toDateTimeString(),\n\t\t'author_id' => $this->getDefaultReplyAuthorId(['remote_id' => strval(crc32($this->model->remote_id . $rawReply['userJobTitle'])), 'name' => $rawReply['userJobTitle']])\n\t], $rawReplies);\n}"
+          },
+          {
+            "chunk_id": "glassdoor.getReviewIdFromRaw",
+            "type": "method",
+            "visibility": "protected",
+            "name": "getReviewIdFromRaw",
+            "lines": "192-194",
+            "description": "Extracts unique review identifier from raw review array",
+            "dependencies": [],
+            "code": "protected function getReviewIdFromRaw(XPath|array $rawReview, Request $request): string {\n\treturn $rawReview['reviewId'];\n}"
+          },
+          {
+            "chunk_id": "glassdoor.getReviewTimestampFromRaw",
+            "type": "method",
+            "visibility": "protected",
+            "name": "getReviewTimestampFromRaw",
+            "lines": "196-200",
+            "description": "Parses ISO 8601 reviewDateTime string to Unix timestamp",
+            "dependencies": [],
+            "code": "protected function getReviewTimestampFromRaw(XPath|array $rawReview, Request $request): int {\n\t// Format or example: 2023-08-18T05:01:15.383\n\treturn strtotime($rawReview['reviewDateTime']);\n}"
+          }
+        ]
+      },
+      {
+        "file_id": "glassdoor_api_client",
+        "path": "App/Http/Classes/APIClients/GlassdoorAPI.php",
+        "namespace": "App\\Http\\Classes\\APIClients",
+        "parent_class": "Glassdoor",
+        "traits": ["NetworkAPI", "Tokenizable"],
+        "chunks": [
+          {
+            "chunk_id": "glassdoor_api.constants",
+            "type": "constants",
+            "lines": "23-34",
+            "description": "API-specific constants: business ID regex, proxy config, pagination limit, GraphQL endpoint, token patterns",
+            "dependencies": ["Glassdoor::SLUG_REGEX", "Glassdoor::BASE_URI"],
+            "code": "public const string PATTERN_BUSINESS_ID = '@^(?:(?:' . self::SLUG_REGEX . '-)?(?:E|EI_IE|RVW))?(\\d+)$@iu';\n\nprotected const ?string PROXY_COUNTRY = null;\n\nprotected const int REVIEW_COUNT_LIMIT_PER_PAGE = 100;\n\nprivate const string URL_GQL = self::BASE_URI . '/graph';\n\nprivate const string PATTERN_CSRF_TOKEN = '/\"([\\da-z-_]{22}:[\\da-z-_]{86}:[\\da-z-_]{43})\"/i';\n\nprivate const string PATTERN_GLASSDOOR_ID_TOKEN = '/(?:\"gdId\"|\\'guid\\')\\s*:\\s*[\\'\"](\\da-f]{8}-[\\da-f]{4}-[\\da-f]{4}-[\\da-f]{4}-[\\da-f]{12})[\\'\"]/i';\n\nprivate const string VALID_RESPONSE_REGEX = '/^(?:{.*}|)$/s';\n\nprotected const string PAGINATION_PATH = 'variables.page';"
+          },
+          {
+            "chunk_id": "glassdoor_api.getBySlug",
+            "type": "method",
+            "visibility": "public static",
+            "name": "getBySlug",
+            "lines": "44-89",
+            "description": "Fetches employer details by slug via GraphQL. Handles 403 retry and HTML fallback",
+            "dependencies": ["glassdoor_api.createGQLRequest", "glassdoor_api.validateResponse", "glassdoor_api.validateHtmlResponse", "Tokenizable::invalidateTokens"],
+            "code": "/**\n * @throws InvalidArgumentException\n * @throws InvalidDataFormatFromSource\n * @throws InvalidPageException\n * @throws NetworkTokenGenerationException\n * @throws UnexpectedResponseCodeException\n */\npublic static function getBySlug(string $slug, ?string $remoteId = null, bool $overcomeThrottling = true, bool $retried = false): array {\n\tif (!preg_match(static::PATTERN_BUSINESS_ID, $slug, $matches)) {\n\t\tthrow new InvalidArgumentException(\"Invalid value for slug [$slug]\");\n\t}\n\n\t$request = self::createGQLRequest([\n\t\t'operationName' => 'EmployerInfositeDetails',\n\t\t'variables' => [\n\t\t\t'id' => intval($matches[1]),\n\t\t\t'isROWProfile' => false\n\t\t],\n\t\t'query' => 'query EmployerInfositeDetails($id:Int!,$isROWProfile:Boolean!){employer(id:$id){id,shortName,largeLogoUrl:squareLogoUrl(size:LARGE),links{reviewsUrl},headquarters(useRow:$isROWProfile),website(useRow:$isROWProfile),counts{reviewCount}ratings{overallRating,ceoRating}}}'\n\t]);\n\n\t$response = $request->run();\n\tif ($response['code'] === Controller::RESPONSE_CODE_FORBIDDEN_403 && empty($response['body'])) {\n\t\t$expiredTokens = $request->getExternalApiTokens([ExternalApiToken::TOKEN_TYPE_DEFAULT]);\n\t\tstatic::invalidateTokens($expiredTokens);\n\n\t\tif ($retried === false) {\n\t\t\treturn static::getBySlug($slug, $remoteId, $overcomeThrottling, true);\n\t\t}\n\t}\n\n\t$payload = static::validateResponse($response);\n\tif (empty($payload['shortName'])) {\n\t\t$request = static::createRequest(static::BASE_URI . '/Reviews/' . $slug . '.htm', [\n\t\t\t'proxy' => [\n\t\t\t\tself::STARTING_PROXY_NETWORK => ProxyConfig::NETWORK_SCRAPER,\n\t\t\t\tProxyConfig::PARAM_ACCEPTABLE_CODES => [Controller::RESPONSE_CODE_NOT_FOUND_404]\n\t\t\t]\n\t\t]);\n\n\t\t$response = $request->run();\n\n\t\treturn self::validateHtmlResponse($response);\n\t}\n\n\treturn $payload;\n}"
+          },
+          {
+            "chunk_id": "glassdoor_api.getHeaders",
+            "type": "method",
+            "visibility": "private static",
+            "name": "getHeaders",
+            "lines": "91-100",
+            "description": "Builds HTTP headers from composite token (gdId:csrf)",
+            "dependencies": ["Tokenizable::TOKEN_SEPARATOR"],
+            "code": "private static function getHeaders(string $token): array {\n\t[$gdId, $csrf] = explode(static::TOKEN_SEPARATOR, $token);\n\n\treturn [\n\t\t'referer' => self::BASE_URI,\n\t\t'content-type' => 'application/json',\n\t\t'gd-csrf-token' => $csrf,\n\t\t'User-Agent' => self::USER_AGENT_POSTMAN,\n\t\t'Cookie' => 'gdId=' . $gdId\n\t];\n}"
+          },
+          {
+            "chunk_id": "glassdoor_api.validateResponse",
+            "type": "method",
+            "visibility": "private static",
+            "name": "validateResponse",
+            "lines": "108-120",
+            "description": "Validates GraphQL response, extracts data.employer, throws InvalidPageException if empty",
+            "dependencies": ["NetworkAPI::preValidateAnyJsonResponse"],
+            "code": "/**\n * @throws InvalidDataFormatFromSource\n * @throws InvalidPageException\n * @throws UnexpectedResponseCodeException\n */\nprivate static function validateResponse(array $response): array {\n\ttry {\n\t\t$payload = static::preValidateAnyJsonResponse($response, ['data', 'employer']);\n\t} catch (MissingFieldException) {\n\t\t// Gracefully continue\n\t}\n\n\tif (empty($payload['data']['employer'])) {\n\t\tthrow new InvalidPageException([static::NAME_SHORT]);\n\t}\n\n\treturn $payload['data']['employer'];\n}"
+          },
+          {
+            "chunk_id": "glassdoor_api.validateHtmlResponse",
+            "type": "method",
+            "visibility": "private static",
+            "name": "validateHtmlResponse",
+            "lines": "130-161",
+            "description": "Fallback HTML scraping validator using Next.js JSON blob",
+            "dependencies": ["NetworkAPI::getNextJSBlob"],
+            "code": "/**\n * @throws InvalidDataFormatFromSource\n * @throws InvalidInputException\n * @throws InvalidPageException\n * @throws ProxyServiceException\n * @throws UnexpectedResponseCodeException\n */\nprivate static function validateHtmlResponse(array $response): array {\n\t['code' => $code, 'body' => $body] = $response;\n\tif ($code !== Controller::RESPONSE_CODE_OK_200) {\n\t\tif ($code === Controller::RESPONSE_CODE_NOT_FOUND_404) {\n\t\t\tthrow new InvalidPageException([static::NAME_SHORT]);\n\t\t}\n\n\t\tthrow new UnexpectedResponseCodeException(static::NAME_PRETTY, $response);\n\t}\n\n\t$payload = self::getNextJSBlob($body);\n\t$paths = getJsonPathsForKey($payload, 'counts');\n\tif (empty($paths)) {\n\t\tthrow new InvalidDataFormatFromSource(static::NAME_PRETTY, $body);\n\t}\n\n\tforeach ($paths as $path) {\n\t\t$path = implode('.', $path);\n\t\t$listingDetails = Arr::get($payload, $path);\n\t\tif (is_array($listingDetails)) {\n\t\t\tpreg_match('@\"untranslatedUrl\"\\s*:\\s*\"(.*\\.htm)\"@i', $body, $matches);\n\t\t\t$listingDetails['url'] = $matches[1] ?? null;\n\n\t\t\treturn $listingDetails;\n\t\t}\n\t}\n\n\tthrow new InvalidDataFormatFromSource(static::NAME_PRETTY, $body, 'Failed To Find Fetched Keys');\n}"
+          },
+          {
+            "chunk_id": "glassdoor_api.getSearchQuery",
+            "type": "method",
+            "visibility": "public static",
+            "name": "getSearchQuery",
+            "lines": "168-185",
+            "description": "Builds GraphQL EmployerSearchRG request to search employers by name",
+            "dependencies": ["glassdoor_api.createGQLRequest"],
+            "code": "/**\n * @throws NetworkTokenGenerationException\n */\npublic static function getSearchQuery(string $name): Request {\n\treturn self::createGQLRequest([\n\t\t'operationName' => 'EmployerSearchRG',\n\t\t'variables' => [\n\t\t\t'employerSearchInput' => [\n\t\t\t\t'employerName' => $name\n\t\t\t]\n\t\t],\n\t\t'query' => 'query EmployerSearchRG($employerSearchInput:EmployerSearchInput){employerSearchRG(employerSearchInput:$employerSearchInput){employerResults{employer{id,name,shortName,largeLogoUrl:squareLogoUrl(size:LARGE),links{reviewsUrl},headquarters,website,counts{reviewCount},ratings{overallRating,ceoRating}}}}}'\n\t]);\n}"
+          },
+          {
+            "chunk_id": "glassdoor_api.validateSearchResponse",
+            "type": "method",
+            "visibility": "public static",
+            "name": "validateSearchResponse",
+            "lines": "195-218",
+            "description": "Validates employer search response. 403 invalidates token. Returns flat employer array",
+            "dependencies": ["Tokenizable::invalidateTokens", "NetworkAPI::preValidateAnyJsonResponse"],
+            "code": "/**\n * @throws InvalidDataFormatFromSource\n * @throws InvalidPageException\n * @throws NetworkTokenExpiredException\n * @throws UnexpectedResponseCodeException\n */\npublic static function validateSearchResponse(array $response, array $externalApiTokens): array {\n\tif ($response['code'] === Controller::RESPONSE_CODE_FORBIDDEN_403) {\n\t\tif (array_key_exists(ExternalApiToken::TOKEN_TYPE_DEFAULT, $externalApiTokens)) {\n\t\t\tstatic::invalidateTokens([$externalApiTokens[ExternalApiToken::TOKEN_TYPE_DEFAULT]]);\n\t\t}\n\n\t\tthrow new NetworkTokenExpiredException;\n\t}\n\n\ttry {\n\t\t$payload = static::preValidateAnyJsonResponse($response, ['data', 'employerSearchRG']);\n\t} catch (MissingFieldException) {\n\t\t// Gracefully continue\n\t}\n\n\tif (empty($payload['data']['employerSearchRG']['employerResults'])) {\n\t\tthrow new InvalidPageException([static::NAME_SHORT]);\n\t}\n\n\treturn array_column($payload['data']['employerSearchRG']['employerResults'], 'employer');\n}"
+          },
+          {
+            "chunk_id": "glassdoor_api.adjustRequest",
+            "type": "method",
+            "visibility": "public static",
+            "name": "adjustRequest",
+            "lines": "223-231",
+            "description": "Injects auth headers and token into an existing Request object",
+            "dependencies": ["glassdoor_api.getHeaders", "Tokenizable::getExternalApiToken"],
+            "code": "/**\n * @throws NetworkTokenGenerationException\n */\npublic static function adjustRequest(Request $request): Request {\n\t$externalApiToken = static::getExternalApiToken();\n\t$headers = static::getHeaders($externalApiToken->token);\n\t$request->setHeaders($headers);\n\t$request->setExternalApiToken($externalApiToken);\n\n\treturn $request;\n}"
+          },
+          {
+            "chunk_id": "glassdoor_api.isTokenExpired",
+            "type": "method",
+            "visibility": "public static",
+            "name": "isTokenExpired",
+            "lines": "233-241",
+            "description": "Detects expired token: 403 with empty non-null body",
+            "dependencies": ["ExternalApiToken::TOKEN_TYPE_DEFAULT"],
+            "code": "public static function isTokenExpired(int $httpCode, ?string $body = null): array {\n\tif ($httpCode === Controller::RESPONSE_CODE_FORBIDDEN_403 && empty($body) && !is_null($body)) {\n\t\treturn [ExternalApiToken::TOKEN_TYPE_DEFAULT];\n\t}\n\n\treturn [];\n}"
+          },
+          {
+            "chunk_id": "glassdoor_api.getReviewRequests",
+            "type": "method",
+            "visibility": "protected static",
+            "name": "getReviewRequests",
+            "lines": "247-305",
+            "description": "Generates paginated GraphQL EmployerReviewsRG requests (100/page, multi-language)",
+            "dependencies": ["glassdoor_api.createGQLRequest", "REVIEW_COUNT_LIMIT_PER_PAGE"],
+            "code": "/**\n * @return Request[]\n * @throws NetworkTokenGenerationException\n */\nprotected static function getReviewRequests(ReviewPage $reviewPage, int $totalReviewCount): array {\n\t$params = [\n\t\t'operationName' => 'EmployerReviewsRG',\n\t\t'variables' => [\n\t\t\t'employerId' => intval($reviewPage->remote_id),\n\t\t\t'pageSize' => static::REVIEW_COUNT_LIMIT_PER_PAGE,\n\t\t\t'sort' => 'DATE',\n\t\t\t'applyDefaultCriteria' => true,\n\t\t\t'worldwideFilter' => true,\n\t\t\t'onlyCurrentEmployees' => false,\n\t\t\t'languageOverrides' => [\n\t\t\t\t'eng',\n\t\t\t\t'fra',\n\t\t\t\t'deu',\n\t\t\t\t'por',\n\t\t\t\t'nld',\n\t\t\t\t'spa',\n\t\t\t\t'ita'\n\t\t\t]\n\t\t],\n\t\t'query' => 'query EmployerReviewsRG($employerId:Int!,$pageNumber:Int!,$pageSize:Int!,$sort:ReviewsSortOrderEnum,$applyDefaultCriteria:Boolean,$onlyCurrentEmployees:Boolean,$worldwideFilter:Boolean,$languageOverrides:[String!]){employerReviewsRG(employerReviewsInput:{employer:{id:$employerId},page:{num:$pageNumber,size:$pageSize},applyDefaultCriteria:$applyDefaultCriteria,sort:$sort,onlyCurrentEmployees:$onlyCurrentEmployees,worldwideFilter:$worldwideFilter,languageOverrides:$languageOverrides}){allReviewsCount,currentPage,numberOfPages,ratings{overallRating,ceoRating},reviews{reviewId,reviewDateTime,ratingOverall,isCurrentJob,employmentStatus,jobEndingYear,lengthOfEmployment,jobTitle{text},location{id,name,type},pros,prosOriginal,cons,consOriginal,summary,summaryOriginal,advice,adviceOriginal,ratingRecommendToFriend,ratingBusinessOutlook,ratingCeo,ratingCultureAndValues,ratingDiversityAndInclusion,ratingWorkLifeBalance,ratingSeniorLeadership,ratingCompensationAndBenefits,ratingCareerOpportunities,countHelpful,countNotHelpful,employerResponses{id,response,userJobTitle,responseDateTime},links{reviewDetailUrl},isLanguageMismatch,languageId,originalLanguageId,employer{id,shortName,counts{reviewCount},ratings{overallRating,ceoRating}}}}}'\n\t];\n\n\t$page = 0;\n\t$requests = [];\n\twhile ($page * static::REVIEW_COUNT_LIMIT_PER_PAGE <= $totalReviewCount) {\n\t\t$page++;\n\t\t$params['variables']['pageNumber'] = $page;\n\t\t$requests[] = static::createGQLRequest($params);\n\t}\n\n\treturn $requests;\n}"
+          },
+          {
+            "chunk_id": "glassdoor_api.generateNewToken",
+            "type": "method",
+            "visibility": "public static",
+            "name": "generateNewToken",
+            "lines": "310-337",
+            "description": "Generates new auth token via headless browser: extracts gdId and CSRF from index.htm",
+            "dependencies": ["PATTERN_GLASSDOOR_ID_TOKEN", "PATTERN_CSRF_TOKEN", "ProxyConfig::METHOD_HEADLESS_BROWSER", "Tokenizable::TOKEN_SEPARATOR"],
+            "code": "/**\n * @throws NetworkTokenGenerationException\n */\npublic static function generateNewToken(): string {\n\t$request = static::createRequest(static::BASE_URI . '/index.htm', [\n\t\t'proxy' => [\n\t\t\tProxyConfig::PARAM_METHOD => ProxyConfig::METHOD_HEADLESS_BROWSER,\n\t\t\tProxyConfig::PARAM_PROVIDERS => [\n\t\t\t\tProxyConfig::PROVIDER_BRIGHT_DATA,\n\t\t\t\tProxyConfig::PROVIDER_OXYLABS\n\t\t\t]\n\t\t]\n\t]);\n\n\t$response = $request->run();\n\n\tif ($response['code'] !== Controller::RESPONSE_CODE_OK_200) {\n\t\tthrow new NetworkTokenGenerationException('Failed to generate new API token for ' . static::NAME_PRETTY);\n\t}\n\n\tif (!preg_match(static::PATTERN_GLASSDOOR_ID_TOKEN, $response['body'], $gdId)) {\n\t\tthrow new NetworkTokenGenerationException('Failed to extract ' . static::NAME_PRETTY . ' user ID');\n\t}\n\n\tif (!preg_match(static::PATTERN_CSRF_TOKEN, $response['body'], $csrf)) {\n\t\tthrow new NetworkTokenGenerationException('Failed to extract ' . static::NAME_PRETTY . ' CSRF token');\n\t}\n\n\treturn $gdId[1] . static::TOKEN_SEPARATOR . $csrf[1];\n}"
+          },
+          {
+            "chunk_id": "glassdoor_api.createGQLRequest",
+            "type": "method",
+            "visibility": "public static",
+            "name": "createGQLRequest",
+            "lines": "342-375",
+            "description": "Factory for authenticated GraphQL POST requests with proxy rules and CSRF header parsing",
+            "dependencies": ["glassdoor_api.getHeaders", "Tokenizable::getExternalApiToken", "ProxyConfig"],
+            "code": "/**\n * @throws NetworkTokenGenerationException\n */\npublic static function createGQLRequest(array $params): Request {\n\t$externalApiToken = static::getExternalApiToken();\n\t$request = static::createRequest(static::URL_GQL, [\n\t\t'params' => $params,\n\t\t'headers' => self::getHeaders($externalApiToken->token),\n\t\t'method' => Request::HTTP_METHOD_POST,\n\t\t'postType' => Request::POST_TYPE_JSON,\n\t\t'proxy' => [\n\t\t\tProxyConfig::PARAM_ACCEPTABLE_CODES => [Controller::RESPONSE_CODE_FORBIDDEN_403],\n\t\t\tProxyConfig::PARAM_RULES => [\n\t\t\t\t[\n\t\t\t\t\t'codes' => [Controller::RESPONSE_CODE_OK_200],\n\t\t\t\t\t'regex' => self::VALID_RESPONSE_REGEX,\n\t\t\t\t\t'missed' => 'FAIL'\n\t\t\t\t],\n\t\t\t\t[\n\t\t\t\t\t'codes' => [Controller::RESPONSE_CODE_FORBIDDEN_403],\n\t\t\t\t\t'regex' => '/^\\s*$/',\n\t\t\t\t\t'missed' => 'FAIL'\n\t\t\t\t]\n\t\t\t],\n\t\t\tProxyConfig::PARAM_METHOD => ProxyConfig::METHOD_CLI_CURL,\n\t\t\tProxyConfig::PARAM_IMPERSONATE_BROWSER_WITH_CURL => true,\n\t\t\tProxyConfig::PARAM_PARSE_HEADERS => ['Gd-Csrf-Token' => 'gd-csrf-token']\n\t\t]\n\t]);\n\n\t$request->setExternalApiToken($externalApiToken);\n\n\treturn $request;\n}"
+          },
+          {
+            "chunk_id": "glassdoor_api.getMinimumExpectedReviewCountPerFullPage",
+            "type": "method",
+            "visibility": "protected static",
+            "name": "getMinimumExpectedReviewCountPerFullPage",
+            "lines": "377-380",
+            "description": "Overrides parent minimum by subtracting 1 to tolerate incomplete pages",
+            "dependencies": ["NetworkAPI::getMinimumExpectedReviewCountPerFullPage"],
+            "code": "protected static function getMinimumExpectedReviewCountPerFullPage(Request $request): ?int {\n\treturn parent::getMinimumExpectedReviewCountPerFullPage($request) - 1;\n}"
+          }
+        ]
+      }
+    ]
+  }
+}

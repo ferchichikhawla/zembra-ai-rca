@@ -1,0 +1,9 @@
+slack-bolt
+slack-sdk
+python-dotenv
+sqlalchemy
+pandas
+joblib
+sentence-transformers
+scikit-learn
+groq
