@@ -75,4 +75,78 @@ automated incident diagnosis.
 </table>
 
 
+<h2> Global Multi-Agent Architecture</h2>
+
+<table>
+<tr>
+<td width="55%" valign="middle">
+
+The global architecture illustrates the interactions between the specialized AI agents and the main components of the platform.
+
+It covers the complete incident analysis workflow, from Slack alert selection and classification to historical case retrieval, source code investigation, web research, context enrichment, and automated Root Cause Analysis (RCA).
+
+The Orchestrator coordinates the agents, while human validation allows engineers to confirm proposed solutions and update the historical knowledge base.
+
+</td>
+<td width="45%">
+<img src="docs/multiagent.png" width="100%" alt="Global Multi-Agent Architecture">
+</td>
+</tr>
+</table>
+
+<br>
+
+<table>
+<tr>
+<td width="55%" valign="middle">
+
+### 2. Semantic Similarity Search
+
+The semantic similarity component retrieves historical incidents related to the current alert.
+
+It uses MongoDB to filter historical cases belonging to the same incident category, then BAAI/bge-base-en-v1.5 to generate vector embeddings.
+
+The system combines cosine similarity, exact exception matching, and Jaccard keyword similarity to calculate a final relevance score.
+
+Finally, the Top-K most similar incidents are selected and forwarded to the Orchestrator to enrich the diagnosis with historical knowledge.
+
+</td>
+<td width="45%">
+<img src="docs/recherche semantque.png" width="100%" alt="Semantic Similarity Search">
+</td>
+</tr>
+</table>
+
+<br>
+
+<table>
+<tr>
+<td width="55%" valign="middle">
+
+### 3. Intelligent Web Search and Context Retrieval
+
+The web search component retrieves external technical information to support incident investigation.
+
+Using Tavily API, the system collects relevant documents from sources such as Stack Overflow, Reddit, Medium, and GitHub.
+
+The retrieval pipeline combines lexical search (BM25) and semantic search (BGE embeddings) in parallel. Reciprocal Rank Fusion (RRF) merges both rankings, and the 12 most relevant chunks are selected as candidates.
+
+A Cross-Encoder (ms-marco-MiniLM-L-6-v2) then re-ranks these candidates to identify the Top-5 most relevant chunks.
+
+The selected information is formatted and forwarded to the Orchestrator to enrich the LLM context and improve incident diagnosis.
+
+</td>
+<td width="45%">
+<img src="docs/image.png" width="100%" alt="Intelligent Web Search">
+</td>
+</tr>
+</table>
+
+
+
+
+
+
+
+
 
