@@ -55,3 +55,24 @@ The classification model achieved a **98.98% weighted F1-score** on the test dat
 Developed as part of a Final Year Engineering Project (PFE) in Software Engineering and Software Architecture, in collaboration with WeboBase.
 
 **Academic Year:** 2025–2026
+
+<h2>System Architecture</h2>
+
+<table>
+<tr>
+<td width="55%" valign="middle">
+
+The following diagram illustrates the overall architecture
+of the AI-powered incident analysis platform, from real-time
+Slack alert ingestion to intelligent classification and
+automated incident diagnosis.
+
+</td>
+<td width="45%">
+<img src="docs/architecture globale.png" width="100%">
+</td>
+</tr>
+</table>
+
+
+
